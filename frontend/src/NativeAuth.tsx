@@ -1,0 +1,72 @@
+import React, {useEffect, useState} from 'react';
+import './auth.css';
+
+export type AdminSection = {active:boolean; open:()=>void; close:()=>void; content:React.ReactNode};
+
+type User = {id:string; name:string; email:string; role:string; status:string};
+export function NativeAuth({apiBase, children}:{apiBase:string;children:(user:User,csrf:string,controls:React.ReactNode,administration?:AdminSection)=>React.ReactNode}) {
+  const [session,setSession]=useState<{user:User;csrf:string}|null>(null);
+  const [loading,setLoading]=useState(true);
+  const [register,setRegister]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState('');
+  const [error,setError]=useState('');
+  const [admin,setAdmin]=useState(false);
+  const [passwordOpen,setPasswordOpen]=useState(false);
+  const [users,setUsers]=useState<User[]>([]);
+  const [filter,setFilter]=useState('pending');
+  const [query,setQuery]=useState('');
+  const [usersLoading,setUsersLoading]=useState(false);
+  async function call(path:string,body?:unknown) {
+    const response=await fetch(`${apiBase}/api/auth${path}`,{method:body===undefined?'GET':'POST',credentials:'include',
+      headers:{'Content-Type':'application/json',...(session?{'X-CSRF-Token':session.csrf}:{})},
+      ...(body===undefined?{}:{body:JSON.stringify(body)})});
+    const data=await response.json();
+    if(!response.ok) throw new Error(typeof data.detail==='string'?data.detail:'Please check your entries and try again.');
+    return data;
+  }
+  useEffect(()=>{call('/me').then(setSession).catch(()=>{}).finally(()=>setLoading(false));},[]);
+  useEffect(()=>{
+    if(!session)return;
+    const timer=window.setInterval(()=>{call('/me').then(setSession).catch(()=>{setSession(null);setError('Your session has ended. Please sign in again.');});},60000);
+    return ()=>clearInterval(timer);
+  },[session?.user.id]);
+  async function submit(e:React.FormEvent<HTMLFormElement>) {
+    e.preventDefault(); const values:Record<string,string>={}; new FormData(e.currentTarget).forEach((value,key)=>{values[key]=String(value);});
+    setBusy(true);setError('');setMessage('');
+    try {const data=await call(register?'/register':'/login',values);
+      if(register){setMessage(data.message);setRegister(false);}else setSession(data);
+    }catch(failure){setError((failure as Error).message);}finally{setBusy(false);}
+  }
+  async function openAdmin(){setAdmin(true);setUsersLoading(true);setError('');try{setUsers((await call('/users')).users);}catch(failure){setError((failure as Error).message);}finally{setUsersLoading(false);}}
+  async function decide(user:User,status:string){setBusy(true);setError('');try{await call(`/users/${user.id}`,{status});setUsers((await call('/users')).users);}catch(failure){setError((failure as Error).message);}finally{setBusy(false);}}
+  if(loading)return <main className="auth-page"><p>Opening your workspaceâ€¦</p></main>;
+  if(!session)return <main className="auth-page"><section className="auth-card">
+    <span className="auth-eyebrow">SGL Â· OPERATIONS WORKSPACE</span>
+    <h1>{register?'Request an account':'Welcome back'}</h1>
+    <p>{register?'Your administrator will review your request before you can access the workspace.':'Sign in to prepare orders and continue your work.'}</p>
+    {error&&<p role="alert" className="error">{error}</p>}{message&&<p role="status">{message}</p>}
+    <form onSubmit={submit}>
+      {register&&<label>Full name<input name="name" autoComplete="name" required maxLength={100}/></label>}
+      <label>Email address<input name="email" type="email" autoComplete="username" required maxLength={254}/></label>
+      <label>Password<input name="password" type="password" autoComplete={register?'new-password':'current-password'} required minLength={1} maxLength={128}/></label>
+      <button disabled={busy} type="submit">{busy?'Please waitâ€¦':register?'Request access':'Sign in'}</button>
+    </form>
+    <button className="auth-switch" type="button" disabled={busy} onClick={()=>{setRegister(!register);setError('');setMessage('');}}>{register?'Already have an account? Sign in':'New here? Request an account'}</button>
+    <small>Forgot your password? Contact your administrator.</small>
+  </section></main>;
+  const controls=<><span>{session.user.name}</span><button onClick={()=>{setPasswordOpen(true);setError('');}}>Change password</button><button onClick={async()=>{try{await call('/logout',{});setSession(null);setAdmin(false);}catch(failure){setError((failure as Error).message);}}}>Sign out</button></>;
+  const administration:AdminSection|undefined=session.user.role==='admin'?{
+    active:admin,open:openAdmin,close:()=>setAdmin(false),content:<section className="administration-page">
+      <div className="eyebrow">ADMINISTRATION</div><div className="administration-heading"><div><h1>User management</h1><p>Review account requests and manage workspace access.</p></div><button disabled={busy||usersLoading} onClick={openAdmin}>{usersLoading?'Refreshing…':'Refresh users'}</button></div>
+      <div className="admin-stats">{['pending','approved','disabled','rejected'].map(status=><button key={status} className={filter===status?'selected':''} onClick={()=>setFilter(status)}><strong>{users.filter(user=>user.status===status).length}</strong><span>{status==='pending'?'Awaiting approval':status==='approved'?'Active accounts':status==='disabled'?'Access disabled':'Rejected'}</span></button>)}</div>
+      <div className="admin-filters"><label>Search users<input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Name or email address"/></label><label>Account status<select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All accounts</option><option value="pending">Awaiting approval</option><option value="approved">Active</option><option value="disabled">Disabled</option><option value="rejected">Rejected</option></select></label></div>
+      {error&&<p role="alert">{error}</p>}
+      {usersLoading?<p role="status">Loading accounts…</p>:<div className="auth-user-list">{users.filter(user=>(filter==='all'||user.status===filter)&&`${user.name} ${user.email}`.toLowerCase().includes(query.toLowerCase())).map(user=><article key={user.id}><div><strong>{user.name}</strong><p>{user.email}</p><small>{user.role==='admin'?'Administrator':'Operator'} · {user.status}</small></div>{user.role!=='admin'&&<div className="auth-actions">{user.status!=='approved'&&<button disabled={busy} onClick={()=>decide(user,'approved')}>Approve</button>}{user.status==='pending'&&<button disabled={busy} onClick={()=>decide(user,'rejected')}>Reject</button>}{user.status==='approved'&&<button disabled={busy} onClick={()=>decide(user,'disabled')}>Disable access</button>}</div>}</article>)}{!users.some(user=>(filter==='all'||user.status===filter)&&`${user.name} ${user.email}`.toLowerCase().includes(query.toLowerCase()))&&<div className="admin-empty"><h2>{filter==='pending'&&!query?'No accounts waiting for approval':'No matching accounts'}</h2><p>{filter==='pending'&&!query?'New account requests will appear here.':'Try another search or account status.'}</p></div>}</div>}
+    </section>
+  }:undefined;
+  return <>{children(session.user,session.csrf,controls,administration)}{error&&!admin&&<div role="alert" className="auth-banner">{error}</div>}
+    {passwordOpen&&<div className="auth-overlay"><section className="auth-card" role="dialog" aria-modal="true" aria-labelledby="password-title"><h2 id="password-title">Change your password</h2><p>You will sign in again after changing your password.</p>{error&&<p role="alert">{error}</p>}<form onSubmit={async e=>{e.preventDefault();const form=new FormData(e.currentTarget);setBusy(true);setError('');try{await call('/password',{current_password:form.get('current_password'),new_password:form.get('new_password')});setPasswordOpen(false);setSession(null);setMessage('Password changed. Please sign in again.');}catch(failure){setError((failure as Error).message);}finally{setBusy(false);}}}><label>Current password<input type="password" name="current_password" autoComplete="current-password" required maxLength={128}/></label><label>New password<input type="password" name="new_password" autoComplete="new-password" minLength={1} maxLength={128} required/></label><button disabled={busy}>Save password</button></form><button onClick={()=>setPasswordOpen(false)}>Cancel</button></section></div>}
+
+  </>;
+}

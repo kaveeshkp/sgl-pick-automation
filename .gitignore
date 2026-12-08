@@ -1,0 +1,55 @@
+# Only reviewed project folders and root files are candidates for version control.
+/*
+!/.gitignore
+!/.gitattributes
+!/.env.example
+!/README.md
+!/SECURITY.md
+!/requirements.txt
+!/pytest.ini
+!/setup-admin.ps1
+!/start-local.ps1
+!/start-ai-preview.ps1
+!/backend/
+!/frontend/
+!/tests/
+!/docs/
+!/worker-proof/
+!/scripts/
+!/.github/
+
+# Credentials and machine-specific configuration (at any depth).
+.env*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite*
+*.db
+*.db-*
+
+# Dependencies, caches, outputs and local databases.
+.venv/
+node_modules/
+__pycache__/
+.pytest_cache/
+.wrangler/
+dist/
+browser-dist/
+cloud-dist/
+coverage/
+*.log
+*.tsbuildinfo
+worker-proof/private/
+worker-proof/test/local-admin.sql
+worker-proof/wrangler.cloud.jsonc
+
+# Customer workbooks and generated business documents never belong in Git.
+*.xlsx
+*.xlsm
+*.xls
+*.csv
+*.pdf
+*.mp4
+*.mp3

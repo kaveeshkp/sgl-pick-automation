@@ -1,0 +1,20 @@
+const {chromium} = require('../frontend/node_modules/@playwright/test');
+const path = require('path');
+(async () => {
+  const browser = await chromium.launch({headless: true, channel: 'msedge'});
+  const page = await browser.newPage({viewport: {width: 1440, height: 1100}});
+  await page.goto('http://127.0.0.1:8011');
+  await page.getByRole('button', {name: 'Sales Order Pick', exact: true}).click();
+  await page.getByLabel(/^Stock category/).selectOption('online');
+  await page.getByRole('button', {name: '04 Allocation', exact: true}).click();
+  await page.getByLabel('Saved outbound Excel').setInputFiles(path.resolve('SGL -SALES ORDER/SGL SO Pick - JOB ID -17248 5th step.xlsx'));
+  await page.getByLabel('Allocation report', {exact: true}).setInputFiles(path.resolve('SGL -SALES ORDER/Allocation_Monitoring 6 th step.xlsx'));
+  await page.getByLabel('Route sticker code').fill('KAND');
+  await page.getByLabel('This allocation report is complete').check();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', {name: 'Generate final pick + QR + stickers'}).click();
+  await (await download).saveAs(path.resolve('artifacts/sales-order-demo/SGL_final_pick_ui.xlsx'));
+  await page.screenshot({path: path.resolve('artifacts/sales-order-demo/workflow-ui.png'), fullPage: true});
+  console.log('Category selection and final pick download passed');
+  await browser.close();
+})().catch(error => {console.error(error); process.exit(1);});

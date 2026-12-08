@@ -1,0 +1,10 @@
+{
+  "name": "sgl-pick-api-test",
+  "main": "src/cloud.mjs",
+  "compatibility_date": "2026-12-05",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {"APP_ORIGIN": "http://127.0.0.1:18789", "AUTH_WRITES_ENABLED": "false"},
+  "d1_databases": [{"binding": "DB", "database_name": "sgl-pick-test", "database_id": "YOUR_D1_DATABASE_ID"}]
+}
