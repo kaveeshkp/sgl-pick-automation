@@ -70,7 +70,7 @@ Before pushing, stage the intended changes and run:
 git diff --cached --stat
 ```
 
-The repository check rejects tracked customer workbooks, private environment files, databases and recognized credential patterns. Review the staged diff as well; pattern scanning cannot identify every secret. Use a private GitHub repository for this company project. No open-source license is granted by this repository preparation.
+The repository check rejects tracked customer workbooks, private environment files, databases and recognized credential patterns. Review the staged diff as well; pattern scanning cannot identify every secret. This repository is public at the owner's request; keep credentials, account databases and customer records outside Git. No open-source license is granted by this repository preparation.
 
 ## Workflow
 
