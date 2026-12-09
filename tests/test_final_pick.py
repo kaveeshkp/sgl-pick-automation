@@ -92,3 +92,39 @@ def test_split_allocation_duplicate_and_overallocation_guards():
         build_final_pick(outbound, report([a, a]), "TEST", True)
     with pytest.raises(ValueError, match="exceeds"):
         build_final_pick(outbound, report([a, [*b[:3], 3, b[4]]]), "TEST", True)
+
+
+def test_summary_totals_are_real_formulas_and_input_text_stays_literal():
+    from zipfile import ZipFile
+    from xml.etree import ElementTree as ET
+    outbound = make_workbook({
+        'OutBound MASTER': [['LOAD_ID','SHIP_TO_CITY','SHIP_TO_ADDR3'], ['LOAD-1','SHOP','TEST']],
+        'OutBound Detail': [['DISPLAY_ORDER_NMBER','DISPLAY_ITEM_NUMBER','ORDER_UOM','QTY'],
+                           ['LOAD-1','ITEM-A','NOS',4], ['LOAD-1','ITEM-B','NOS',2]],
+    })
+    allocation = make_workbook({'Report': [['Load ID','Item Number','Pick ID','Quantity','Pick Location'],
+                                         ['LOAD-1','ITEM-A',1,3,'=1+1'], ['LOAD-1','ITEM-B',2,1,'BIN']]})
+    source = load_workbook(BytesIO(allocation))
+    source['Report']['E2'].data_type = 's'
+    buffer = BytesIO()
+    source.save(buffer)
+    allocation = buffer.getvalue()
+    content = build_final_pick(outbound, allocation, '', True)
+    workbook = load_workbook(BytesIO(content))
+    summary = workbook['Summary']
+    assert summary['H4'].value == '=SUM(H2:H3)' and summary['H4'].data_type == 'f'
+    assert summary['I4'].value == '=SUM(I2:I3)' and summary['I4'].data_type == 'f'
+    assert sum(summary.cell(row,8).value for row in (2,3)) == 6
+    assert sum(summary.cell(row,9).value for row in (2,3)) == 4
+    assert workbook['Allocation Data']['E2'].value == '=1+1'
+    assert workbook['Allocation Data']['E2'].data_type == 's'
+    assert workbook.calculation.calcMode == 'auto' and workbook.calculation.fullCalcOnLoad
+    # Check saved XML, not just in-memory formula values.
+    ns={'s':'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+    with ZipFile(BytesIO(content)) as archive:
+        formulas=[]
+        for path in archive.namelist():
+            if path.startswith('xl/worksheets/sheet') and path.endswith('.xml'):
+                root=ET.fromstring(archive.read(path))
+                formulas.extend(node.text for node in root.findall('.//s:f',ns))
+    assert sorted(formulas) == ['SUM(H2:H3)','SUM(I2:I3)']

@@ -14,11 +14,15 @@ from backend.excel import ATTRIBUTE_LABELS, match_serials, read_table, text, val
 SCHEMAS = json.loads(Path(__file__).with_name("schemas.json").read_text(encoding="utf-8"))
 
 
-def _style_sheet(sheet):
+def _style_sheet(sheet, *, trusted_formulas=None):
     for row in sheet:
         for cell in row:
             if isinstance(cell.value, str):
                 cell.data_type = "s"
+    # Input strings remain literal (including strings starting with '='); only
+    # formulas constructed by our exporter are restored as executable formulas.
+    for address, formula in (trusted_formulas or {}).items():
+        sheet[address] = formula
     for cell in sheet[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="146647")

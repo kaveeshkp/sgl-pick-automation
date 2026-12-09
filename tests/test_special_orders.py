@@ -40,7 +40,9 @@ def test_special_order_export_stickers_and_metadata_corrections():
     exported = build_sales_order_outbound(request, inventory, date(2026,12,4), date(2025,9,17),49,'URGENT ORDERS',
         item_master_content=master,route_override='NO-ROUTE',job_id_override='17654',resolutions=settings)
     info = inspect_outbound_metadata(exported,'SGL SO Pick - JOB ID -17637.xlsx')
-    assert any('17637' in warning and '17654' in warning for warning in info['warnings'])
+    assert info['job_ids'] == ['17654'] and not info['needs_job_id']
+    assert info == inspect_outbound_metadata(exported, 'renamed JOB ID -99999.xlsx')
+    assert not any('Filename' in warning for warning in info['warnings'])
     assert any('2025-09-17' in warning for warning in info['warnings'])
     assert info['needs_outlet_sequence'] is False
     allocation = make_workbook({'Sheet1': [['Load ID','Item Number','Pick ID','Quantity','Pick Location'],

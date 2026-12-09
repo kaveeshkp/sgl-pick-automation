@@ -4,7 +4,7 @@
 
 The exact filters in the video ribbon's SGL Location / ONLINE Location macros remain unverified: those two macro implementations were not found in the supplied code. The user accepts operator selection of SGL Location (Normal) / ONLINE Location for now, but explicitly requests keeping this as an unresolved issue. Do not claim exact equivalence to those macros. The supplied AddFormulasToPICK code matches Item Number + Color + Size + Plant and uses the first XLOOKUP match; this does not establish the missing macros' category filters.
 
-Latest user decision (2026-12-04): proceed using the existing operator category selection. This is not a blocker and no company clarification is required before continuing this path. Retain job-level Normal/Online selection, per-line overrides and explicit selection when distinct attribute tuples remain. Do not replace operator tuple selection with automatic first-match selection merely because the supplied legacy macro uses XLOOKUP. Existing filters (Normal: Plant GOD / Client So NA; Online: Client So ONLINE) remain the current implementation, not a verified reproduction of the missing ribbon macros.
+Latest user decision (2026-12-04): proceed using the existing operator category selection. This is not a blocker and no company clarification is required before continuing this path. Retain job-level Normal/Online selection and per-line overrides. Tuple selection is superseded by the 2026-12-09 decision below. Do not replace operator tuple selection with automatic first-match selection merely because the supplied legacy macro uses XLOOKUP. Existing filters (Normal: Plant GOD / Client So NA; Online: Client So ONLINE) remain the current implementation, not a verified reproduction of the missing ribbon macros.
 
 ## Final decisions — 2026-12-04 (supersede conflicting older mapping notes)
 
@@ -16,13 +16,17 @@ Sticker count is allocated quantity (NOS units), with numbering restarting at 1-
 
 ## 1. Inputs and job identity
 
-2026-12-04 special customer-order support: accept Sales Order No, Customer Name, Item Code, Qty or Serial Number and Picked Location columns. Keep Sales Order No as a source reference, not a Load ID. A custom single-load order explicitly supplies Load ID, destination/outlet and sticker outlet sequence via settings.load_details; these settings bind review decisions to the current inputs. Store explicit sequence in Master LOAD_SEQ. NO-ROUTE is preserved without truncation. Legacy NO-OUTLET outbound files without LOAD_SEQ require an explicit sequence for final stickers. Inspect saved outbound filenames against workbook Job IDs and flag dates over a year from today; require UI confirmation before using metadata, and apply only user-entered corrections to the generated copy. Correct Job ID/arrival date for the new company sample remain unknown and must not be inferred.
+2026-12-04 special customer-order support: accept Sales Order No, Customer Name, Item Code, Qty or Serial Number and Picked Location columns. Keep Sales Order No as a source reference, not a Load ID. A custom single-load order explicitly supplies Load ID, destination/outlet and sticker outlet sequence via settings.load_details; these settings bind review decisions to the current inputs. Store explicit sequence in Master LOAD_SEQ. NO-ROUTE is preserved without truncation. Legacy NO-OUTLET outbound files without LOAD_SEQ require an explicit sequence for final stickers. Job ID policy updated 2026-12-09: use workbook SHIP_TO_ZIP only and ignore the filename entirely. A single consistent, non-empty workbook Job ID is accepted without a Job ID correction prompt. Missing values (including a blank in just one master row) or conflicting workbook IDs require user input. Date checks and date confirmation remain separate; apply explicit corrections only to the generated copy. The sample workbook Job ID is 17654; its filename does not override it.
 
 Keep original customer request, inventory, item master and allocation uploads unchanged.
 Collect Job ID, load date, delivery date, arrival date, route, route sequence, week and pick label.
+
+Request metadata in the UI (2026-12-09): derive Job ID and Route from included validated request rows. A single consistent Job ID and route fill their fields automatically; missing/partial or conflicting Job IDs require input. Missing routes or differing routes within the same Load ID require input. Complete different routes on different loads remain per-load values unless the operator explicitly enters an override. Excluded rows do not create metadata conflicts. Selecting a new customer request clears previous manual Job ID/Route overrides; retained outbound files remain unchanged. The export preview and saved job-history labels use the effective workbook values rather than generic "From request" placeholders.
+
+Week handling (2026-12-09): entering a Delivery date fills its ISO week number (Monday-start weeks, week 1 contains January 4), for all pick types. Clearing the date clears the computed week. The operator may override the week; changing Delivery date replaces that override with the new calculated week. Arrival date does not drive the week. Example: 2026-12-04 gives week 49. These are the agreed UI defaults, not an inferred company fiscal calendar.
 Load ID = outlet code + '-' + YYMMDD(load date) + '-' + route sequence.
 Keep original request reference and source row alongside generated lines.
-Validate required fields; never copy stale dates or Job IDs from the template. The sample filename/step 4 says 17248 but Master contains 17247.
+Validate required fields; never copy stale dates or Job IDs from the template. Filenames never override workbook IDs, including the older 17248 filename / 17247 Master example.
 
 ## 2. AC component expansion
 
@@ -32,7 +36,11 @@ Use the final macro-based decision above. The UI sends component_mode=macro and 
 
 Require a job-level category selection, with per-line overrides. Offer Normal and Online plus other actual inventory categories with their raw Plant/Client So values. Do not invent a Pickup category unless inventory or a configured mapping supports it.
 Normal sample mapping: Plant=GOD, Client So=NA. Online candidates: Client So=ONLINE; show Plant explicitly. Do not change category automatically when stock is missing.
-Filter candidate inventory by item and selected category. Retrieve all 11 generic attributes and UOM. Multiple distinct tuples require operator selection; never choose the first row silently.
+Filter candidate inventory by item and selected category. Retrieve all 11 generic attributes and UOM.
+
+Latest user decision (2026-12-09): the main UI requests `stock_selection=highest_stock`. Select the eligible complete attribute group with the highest **remaining unallocated available quantity**, summing matching inventory rows and subtracting earlier request lines. Reserved/picked stock does not increase this balance. Equal balances use the earliest inventory source row, then tuple key. Do not switch category or split a request line across groups. If every eligible group has zero stock, select a deterministic group and retain the non-blocking shortage warning. Missing items/attributes and malformed requests still block.
+
+Explicit operator selections and exclusions override automatic choices; the UI marks automatic selections and permits changes. Auto selections are recalculated during export with the same file hashes/settings; the review report records the automatic reason. API clients that omit `stock_selection` retain the legacy manual ambiguity behavior; `stock_selection=manual` remains available. This is a user-approved business rule, not a verified reproduction of a legacy macro.
 Available stock calculation uses Available status, unallocated Pick ID, and usable quantity after unavailable quantity; do not double-subtract overlapping reservations. Track shared stock consumption across all loads and repeated lines.
 Missing items, incomplete attributes or ambiguous tuples require correction or explicit exclusion with a reason. Stock shortfall is a visible warning; the sample retains backordered lines for WMS allocation.
 This stage selects inventory attributes, not final physical pick bins. Körber allocation is authoritative for actual pick locations and allocated quantity.

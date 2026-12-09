@@ -1,3 +1,5 @@
+> Current Job ID rule (2026-12-09): workbook contents are authoritative; filenames are ignored. Historical filename discrepancies below are evidence notes, not confirmation requirements. Ask only when IDs inside the workbook are missing or conflicting.
+
 # Sales Order Pick Mapping & Workflow Specification
 
 This document traces the existing Sales Order workflow across `SGL macro code.txt`, `SGL MAPPING.xlsm`, and the six sample workbooks in `SGL -SALES ORDER/`, separating **verified code rules**, **example-only observations**, and **unresolved business rules or missing inputs**.

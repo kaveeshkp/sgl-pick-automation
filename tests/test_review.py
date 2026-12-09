@@ -2,6 +2,7 @@ import pytest
 from backend.review import preview_columns,validate_column_mapping,review_allocation
 from backend.excel import validate_sales_order
 from backend import ai
+from backend.allocation import inspect_outbound_metadata
 from tests.test_sales_order import make_workbook
 
 
@@ -59,3 +60,17 @@ def test_alignment_blocks_unknown_items_duplicates_and_overallocation():
     allocation=make_workbook({'Sheet1':[['Load ID','Item Number','Pick ID','Quantity','Pick Location'],row,row,['SHOP-261204-1','UNKNOWN',3,1,'BIN']]})
     result=review_allocation(order(),allocation)
     assert {i['code'] for i in result['issues'] if i['level']=='blocking'}=={'unknown_item','duplicate','overallocated'}
+
+
+@pytest.mark.parametrize('jobs,needs_input', [(['17654'], False), (['17654','17654'], False),
+                                            ([''], True), (['17654',''], True),
+                                            (['17654','99999'], True)])
+def test_job_id_comes_only_from_workbook(jobs, needs_input):
+    workbook = make_workbook({'OutBound MASTER': [
+        ['LOAD_ID','SHIP_TO_ZIP','ARRIVE_DATE'],
+        *[[f'LOAD-{index}', job, '2026-12-04'] for index,job in enumerate(jobs)]]})
+    result = inspect_outbound_metadata(workbook, 'SGL Pick JOB ID -12345.xlsx')
+    assert result['job_ids'] == sorted({job for job in jobs if job})
+    assert result['needs_job_id'] is needs_input
+    assert all('12345' not in warning for warning in result['warnings'])
+    assert result == inspect_outbound_metadata(workbook, 'anything.xlsx')

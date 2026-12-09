@@ -399,6 +399,9 @@ def validate_sales_order(request_content: bytes, inventory_content: bytes,
     category = settings.get("stock_category", "normal")
     if category not in ("normal", "online", "other"):
         raise ValueError("Select Normal, Online or Other stock category")
+    selection_policy = settings.get("stock_selection", "manual")
+    if selection_policy not in ("manual", "highest_stock"):
+        raise ValueError("Invalid stock selection policy")
     mapping_mode = settings.get("component_mode", "legacy")
     component_map = settings.get("components", [])
     load_details = settings.get("load_details") or {}
@@ -636,6 +639,7 @@ def validate_sales_order(request_content: bytes, inventory_content: bytes,
 
         # Apply operator decision (exclude or select_tuple)
         selected_candidate = None
+        auto_selected = False
         status = base_status
         resolution_applied = None
 
@@ -669,7 +673,21 @@ def validate_sales_order(request_content: bytes, inventory_content: bytes,
         elif action:
             raise ValueError(f"Unsupported resolution action '{action}' for row {row_key}")
         else:
-            if base_status == "matched" and len(auto_candidates) == 1:
+            if selection_policy == "highest_stock" and eligible_candidates and base_status in ("matched", "ambiguous_attributes"):
+                # Use the balance after earlier lines, not the original report quantity.
+                # Equal quantities use inventory source order and then tuple key.
+                selected_candidate = min(eligible_candidates, key=lambda candidate: (
+                    -tuple_pool_balance[(item, candidate["tuple_key"])],
+                    candidate["row"], candidate["tuple_key"],
+                ))
+                auto_selected = True
+                status = "matched"
+                actionable_reason = (
+                    "Automatically selected the highest remaining unallocated stock "
+                    f"in the {row_category} category; equal quantities use inventory row order. "
+                    "An operator can override this selection."
+                )
+            elif base_status == "matched" and len(auto_candidates) == 1:
                 selected_candidate = auto_candidates[0]
             elif base_status == "not_found":
                 issues.append(actionable_reason)
@@ -743,6 +761,7 @@ def validate_sales_order(request_content: bytes, inventory_content: bytes,
             "ready": is_ready,
             "actionable_reason": actionable_reason,
             "resolution": resolution_applied,
+            "auto_selected": auto_selected,
             "selected_tuple_key": selected_candidate["tuple_key"] if selected_candidate else None,
             "selected_attributes": selected_candidate["attributes"] if selected_candidate else None,
             "selected_source_rows": selected_candidate["source_rows"] if selected_candidate else [],

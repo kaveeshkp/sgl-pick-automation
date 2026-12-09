@@ -2,13 +2,13 @@
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
-import re
 from datetime import date
 
 from openpyxl import load_workbook
 from openpyxl.drawing.image import Image
 from openpyxl.utils import get_column_letter
 from openpyxl.styles import PatternFill, Font
+from openpyxl.workbook.properties import CalcProperties
 import qrcode
 
 from backend.excel import read_table, text
@@ -26,6 +26,7 @@ def quantity(value):
 
 
 def inspect_outbound_metadata(content, filename=""):
+    # filename is retained for API compatibility; workbook values are authoritative.
     wb = load_workbook(BytesIO(content), read_only=True, data_only=True)
     try:
         rows = iter(wb["OutBound MASTER"].values)
@@ -34,10 +35,8 @@ def inspect_outbound_metadata(content, filename=""):
         jobs = sorted({text(r.get("SHIP_TO_ZIP")) for r in records if text(r.get("SHIP_TO_ZIP"))})
         arrivals = sorted({str(r.get("ARRIVE_DATE"))[:10] for r in records if r.get("ARRIVE_DATE")})
         warnings = []
-        match = re.search(r"JOB\s*ID\s*[-_ ]*([0-9]+)", filename, re.I)
-        if match and jobs != [match.group(1)]:
-            warnings.append(f"Filename Job ID {match.group(1)} differs from workbook Job ID(s): {', '.join(jobs) or 'missing'}. Confirm the correct Job ID.")
-        if len(jobs) != 1:
+        needs_job_id = len(jobs) != 1 or any(not text(r.get("SHIP_TO_ZIP")) for r in records)
+        if needs_job_id:
             warnings.append("The workbook must have one confirmed Job ID.")
         for value in arrivals:
             try:
@@ -45,7 +44,7 @@ def inspect_outbound_metadata(content, filename=""):
                     warnings.append(f"Arrival date {value} is more than a year from today. Confirm before using it.")
             except ValueError:
                 warnings.append(f"Check arrival date: {value}.")
-        return {"job_ids": jobs, "arrival_dates": arrivals, "warnings": warnings,
+        return {"job_ids": jobs, "needs_job_id": needs_job_id, "arrival_dates": arrivals, "warnings": warnings,
                 "loads": [text(r.get("LOAD_ID")) for r in records],
                 "needs_outlet_sequence": any(text(r.get("SHIP_TO_CITY")) in ("", "NO-OUTLET") and not text(r.get("LOAD_SEQ")) for r in records)}
     finally:
@@ -161,6 +160,10 @@ def build_final_pick(outbound_content, allocation_content, route_code, report_co
     last_data_row = summary.max_row
     summary.append(["Grand Total", None, None, None, None, None, None,
                     f"=SUM(H2:H{last_data_row})", f"=SUM(I2:I{last_data_row})"])
+    total_formulas = {
+        f"H{summary.max_row}": f"=SUM(H2:H{last_data_row})",
+        f"I{summary.max_row}": f"=SUM(I2:I{last_data_row})",
+    }
     sticker = wb.create_sheet("Sticker")
     sticker.append(["Load ID", "Order#", "Of", "Route Code", "Outlet Code", "Outlet Seq", "Delivery Date", "Total QTY"])
     total = sum(by_load.values())
@@ -184,7 +187,7 @@ def build_final_pick(outbound_content, allocation_content, route_code, report_co
     for row in source:
         clean.append(row)
     for sheet in (grouped, summary, sticker, clean):
-        _style_sheet(sheet)
+        _style_sheet(sheet, trusted_formulas=total_formulas if sheet is summary else None)
         for column in range(1, sheet.max_column + 1):
             sheet.column_dimensions[get_column_letter(column)].width = 24 if column != 10 else 55
         sheet.sheet_properties.pageSetUpPr.fitToPage = True
@@ -198,6 +201,7 @@ def build_final_pick(outbound_content, allocation_content, route_code, report_co
             cell.fill = PatternFill("solid", fgColor="FCE4EC")
     for cell in summary[summary.max_row]:
         cell.font = Font(bold=True)
+    wb.calculation = CalcProperties(calcMode="auto", fullCalcOnLoad=True, forceFullCalc=True)
     output = BytesIO()
     wb.save(output)
     wb.close()

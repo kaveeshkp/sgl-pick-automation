@@ -20,4 +20,6 @@ Cloudflare Worker/D1 integration still requires a Worker runtime password-hashin
 
 Existing Clerk-owned browser history is not automatically transferred to a newly created local account. No earlier source spreadsheets or completed jobs are deleted. Accounts can see their own saved browser history; this is not yet cloud job storage or a shared inventory reservation system.
 
+The latest generated or uploaded Sales Order outbound workbook is retained in the account-scoped browser workspace until another outbound replaces it. Editing a new customer request, inventory or stock settings does not delete that saved export. On reload the retained outbound reopens the allocation step. The operator can download or replace it there. Canceling file selection keeps the current file. Replacing the outbound clears the old allocation, its completeness confirmation and generated final-pick link, so the new order is checked independently. Browser data removal or a different device/browser requires restoring a downloaded file or saved history.
+
 References: [OWASP password storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).

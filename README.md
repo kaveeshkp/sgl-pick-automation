@@ -80,7 +80,7 @@ The repository check rejects tracked customer workbooks, private environment fil
 4. Import the saved outbound workbook and complete allocation export.
 5. Generate the final pick workbook, summary QR codes and allocated-unit stickers.
 
-Stock-category selection and ambiguous record choices remain operator decisions. Production WMS acceptance and printer output still require operator verification.
+Stock-category selection remains an operator decision. The main app automatically chooses the eligible stock-attribute group with the highest remaining available quantity; operators can override any choice. Production WMS acceptance and printer output still require operator verification.
 
 ## Documentation
 
