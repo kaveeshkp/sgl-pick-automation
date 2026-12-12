@@ -25,6 +25,28 @@ const files = new Map(
     new Uint8Array(Buffer.from(value, "base64")).buffer,
   ]),
 );
+test("invalid calendar dates cannot silently produce Load IDs or corrected arrival dates", async () => {
+  for (const key of ["load_date", "arrival_date_override"])
+    for (const value of ["2026-02-30", "2026-99-01", "0000-01-01"]) {
+      await assert.rejects(
+        dispatch({
+          path: "/api/validate/sales_order",
+          files: {},
+          options: { [key]: value },
+        }),
+        /valid .*date/,
+      );
+    }
+  const first = contract.cases[0].files.request;
+  await assert.rejects(
+    dispatch({
+      path: "/api/request-columns/preview",
+      options: { header_row: 0 },
+      files: { request: { name: first.name, bytes: files.get(first.id) } },
+    }),
+    /between 1 and 20/,
+  );
+});
 for (const [index, item] of contract.cases.entries())
   test(`legacy contract ${index + 1}: ${item.path}${item.error ? " rejects invalid input" : ""}`, async () => {
     const input = {

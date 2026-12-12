@@ -1,4 +1,4 @@
-import { sheetRecords, table, text, whole } from "./io.ts";
+import { sheetRecords, table, text, whole, isISODate } from "./io.ts";
 import type { Input, Data } from "./io.ts";
 export const identityKeys = [
   "pick id",
@@ -31,8 +31,7 @@ export function metadata(input: Input): Data {
   today.setUTCHours(0, 0, 0, 0);
   for (const value of arrivals) {
     const day = new Date(value + "T00:00:00Z");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(day.getTime()))
-      warnings.push(`Check arrival date: ${value}.`);
+    if (!isISODate(value)) warnings.push(`Check arrival date: ${value}.`);
     else if (Math.abs(today.getTime() - day.getTime()) / 86400000 > 366)
       warnings.push(
         `Arrival date ${value} is more than a year from today. Confirm before using it.`,
