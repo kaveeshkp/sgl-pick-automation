@@ -109,7 +109,6 @@ type Result = {
 type HealthStatus = {
   ai?: AIStatus;
   auth_mode?: string;
-  r2_configured?: boolean;
   auth_configured?: boolean;
   local_unauthenticated_allowed?: boolean;
   max_upload_bytes?: number;
@@ -173,11 +172,8 @@ function PickWorkspace({
   const [finalDownload, setFinalDownload] = useState('');
   const [health, setHealth] = useState<HealthStatus>({});
   const [healthLoaded, setHealthLoaded] = useState(false);
-  const [processingMode,setProcessingMode]=useState<'browser'|'server'>('browser');
   const browserEngine=useRef<BrowserExcel|null>(null);
   useEffect(()=>()=>{browserEngine.current?.dispose();browserEngine.current=null;},[]);
-  const [storageMode, setStorageMode] = useState<'local' | 'r2'>('local');
-  const [activeJobId, setActiveJobId] = useState('');
   const [request, setRequest] = useState<File>();
   const [requestColumns,setRequestColumns]=useState<ColumnMapping>();
   const [alignment,setAlignment]=useState<{blocking:number;requested_units:number;allocated_units:number;other_loads_ignored:number;note:string;issues:{level:string;code:string;message:string;source:string}[]}>();
@@ -238,8 +234,7 @@ function PickWorkspace({
   }, [savedReady, outboundFile, itemMaster, inventory, inventorySavedAt, jobId, route, flow]);
 
   const isSalesOrder = flow === 'sales_order';
-  const useR2 = storageMode === 'r2';
-  const browserProcessing=CLOUD_MODE||(processingMode==='browser'&&!useR2);
+  const browserProcessing=true;
   const sourceMetadata=requestMetadata(result?.rows || []);
   const effectiveJobId=jobId.trim() || sourceMetadata.job.value;
   const effectiveRoute=route.trim() || sourceMetadata.route.value;
@@ -276,15 +271,12 @@ function PickWorkspace({
       .then((body: HealthStatus) => {
         setHealth(body);
         setHealthLoaded(true);
-        if (body.r2_configured) {
-          setStorageMode('r2');
-        }
+
       })
       .catch(() => setHealthLoaded(true));
   }, []);
 
   async function excelFetch(path:string, init:RequestInit):Promise<Response> {
-    if(!browserProcessing)return fetch(apiUrl(path),init);
     if(!(init.body instanceof FormData))throw new Error('Workbook processing requires file inputs.');
     if(!browserEngine.current)browserEngine.current=new BrowserExcel();
     return browserEngine.current.run(path,init.body,setProcessingMessage);
@@ -295,7 +287,7 @@ function PickWorkspace({
     const token = await getToken();
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
-    } else if (!sessionHeaders && (clerkEnabled || useR2 || !health.local_unauthenticated_allowed)) {
+    } else if (!sessionHeaders && (clerkEnabled || !health.local_unauthenticated_allowed)) {
       throw new Error('Authentication session token is required. Please sign in again.');
     }
     return headers;
@@ -312,7 +304,6 @@ function PickWorkspace({
     setFinalDownload('');
     setStep(0);
     setResult(undefined);
-    setActiveJobId('');
     setDecisions({});
     setDraftReasons({});
     setError('');
@@ -408,73 +399,14 @@ function PickWorkspace({
     finally {setBusy(false);}
   }
 
-  async function uploadFileToR2(r2JobId: string, role: 'request' | 'inventory' | 'item_master', file: File) {
-    const contentType = file.type || XLSX_MIME;
-    const presignResp = await fetch(apiUrl(`/api/jobs/${r2JobId}/upload-url`), {
-      method: 'POST',
-      headers: await buildAuthHeaders({'Content-Type': 'application/json'}),
-      body: JSON.stringify({
-        role,
-        filename: file.name,
-        content_length: file.size,
-        content_type: contentType,
-      }),
-    });
-    const presignBody = await presignResp.json();
-    if (!presignResp.ok) {
-      throw new Error(typeof presignBody.detail === 'string' ? presignBody.detail : `Could not get upload URL for ${role}.`);
-    }
-    const putResp = await fetch(presignBody.upload_url, {
-      method: 'PUT',
-      headers: presignBody.required_headers,
-      body: file,
-    });
-    if (!putResp.ok) {
-      throw new Error(`Direct R2 upload failed for ${file.name} (HTTP ${putResp.status}).`);
-    }
-  }
+
 
   async function runValidation(nextDecisions: Record<string, ResolutionDecision>, currentHashes?: Result['file_hashes']) {
     if (!request || !inventory) return false;
     setBusy(true); setError(''); setFeedback('');
     setProcessingMessage('Reading the request and inventory, expanding AC components and checking stock choices.');
     try {
-      if (useR2) {
-        let currentJob = activeJobId;
-        if (!currentJob) {
-          const createResp = await fetch(apiUrl('/api/jobs'), {
-            method: 'POST',
-            headers: await buildAuthHeaders({'Content-Type': 'application/json'}),
-            body: JSON.stringify({flow}),
-          });
-          const createBody = await createResp.json();
-          if (!createResp.ok) {
-            throw new Error(typeof createBody.detail === 'string' ? createBody.detail : 'Could not create R2 job.');
-          }
-          currentJob = createBody.job_id;
-          await uploadFileToR2(currentJob, 'request', request);
-          await uploadFileToR2(currentJob, 'inventory', inventory);
-          if (isSalesOrder && itemMaster) {
-            await uploadFileToR2(currentJob, 'item_master', itemMaster);
-          }
-          setActiveJobId(currentJob);
-        }
-        const resolutionObj = isSalesOrder ? buildResolutionObject(nextDecisions, currentHashes) : undefined;
-        const valResp = await fetch(apiUrl(`/api/jobs/${currentJob}/validate`), {
-          method: 'POST',
-          headers: await buildAuthHeaders({'Content-Type': 'application/json'}),
-          body: JSON.stringify({
-            load_date: (isSalesOrder && loadDate) ? loadDate : null,
-            resolutions: resolutionObj || null,
-          }),
-        });
-        const valBody = await valResp.json();
-        if (!valResp.ok) {
-          throw new Error(typeof valBody.detail === 'string' ? valBody.detail : 'R2 job validation failed.');
-        }
-        setResult(valBody);
-        setDecisions(nextDecisions);
-      } else {
+      {
         const data = new FormData();
         data.append('request', request);
         data.append('inventory', inventory);
@@ -550,37 +482,7 @@ function PickWorkspace({
     setBusy(true); setError('');
     setProcessingMessage('Checking selected stock and creating the HighJump workbook.');
     try {
-      if (useR2) {
-        if (!activeJobId) throw new Error('Validate the R2 job before exporting.');
-        const resolutionObj = isSalesOrder ? buildResolutionObject(decisions, result?.file_hashes) : undefined;
-        const response = await fetch(apiUrl(`/api/jobs/${activeJobId}/export`), {
-          method: 'POST',
-          headers: await buildAuthHeaders({'Content-Type': 'application/json'}),
-          body: JSON.stringify({
-            delivery_date: deliveryDate,
-            arrival_date: arrivalDate,
-            week: Number(week),
-            pick_label: pickLabel,
-            load_date: (isSalesOrder && loadDate) ? loadDate : null,
-            route: isSalesOrder ? effectiveRoute : '',
-            job_id: isSalesOrder ? effectiveJobId : '',
-            resolutions: resolutionObj || null,
-          }),
-        });
-        const body = await response.json();
-        if (!response.ok) {
-          throw new Error(typeof body.detail === 'string' ? body.detail : 'R2 export failed.');
-        }
-        if (isSalesOrder) {
-          const fileResponse = await fetch(body.download_url);
-          if (!fileResponse.ok) throw new Error('Could not retain exported order. Download and upload the outbound file to continue.');
-          const file = new File([await fileResponse.blob()], body.filename || 'SGL_sales_order_outbound.xlsx');
-          replaceOutbound(file);
-          setFeedback('HighJump workbook created and retained. Upload it to HighJump, release the load in Körber, then continue with the allocation report.');
-          triggerBrowserDownload(URL.createObjectURL(file), file.name, true);
-          await rememberOutput(file);
-        } else triggerBrowserDownload(body.download_url, body.filename || `SGL_${flow}_outbound.xlsx`, false);
-      } else {
+      {
         const data = new FormData();
         data.append('request', request);
         data.append('inventory', inventory);
@@ -625,23 +527,7 @@ function PickWorkspace({
     setBusy(true); setError('');
     setProcessingMessage('Preparing the item review report.');
     try {
-      if (useR2) {
-        if (!activeJobId) throw new Error('Validate the R2 job before downloading the review report.');
-        const resolutionObj = buildResolutionObject(decisions, result?.file_hashes);
-        const response = await fetch(apiUrl(`/api/jobs/${activeJobId}/review-report`), {
-          method: 'POST',
-          headers: await buildAuthHeaders({'Content-Type': 'application/json'}),
-          body: JSON.stringify({
-            load_date: loadDate || null,
-            resolutions: resolutionObj || null,
-          }),
-        });
-        const body = await response.json();
-        if (!response.ok) {
-          throw new Error(typeof body.detail === 'string' ? body.detail : 'Could not build R2 review report.');
-        }
-        triggerBrowserDownload(body.download_url, body.filename || 'SGL_sales_order_review_report.xlsx', false);
-      } else {
+      {
         const data = new FormData();
         data.append('request', request);
         data.append('inventory', inventory);
@@ -716,10 +602,8 @@ function PickWorkspace({
     </nav>
     {administration && <><p className="nav-caption admin-nav-caption">ADMINISTRATION</p><nav aria-label="Administration"><button disabled={busy} className={administration.active?'active':''} aria-current={administration.active?'page':undefined} onClick={administration.open}>User management</button></nav></>}
     <div className="sidebar-note">
-      <span className="connection-dot"/>{useR2 ? 'Cloud workspace' : browserProcessing?'Browser processing':'Local workspace'}
-      <p>{useR2
-        ? 'Your connected order workspace.'
-        : browserProcessing?'Excel files are processed in this browser.':'Excel files are processed by the Python server.'}</p>
+      <span className="connection-dot"/>{'Browser processing'}
+      <p>Excel files are processed in this browser.</p>
     </div>
   </aside><main>
     {administration?.active && administration.content}
@@ -738,17 +622,6 @@ function PickWorkspace({
     {isSalesOrder && <JobHistory owner={userLabel || 'local'} revision={historyRevision} busy={busy} resume={openHistoryJob}/>}
     {feedback && <WorkflowNotice title="Saved output" tone="success">{feedback}</WorkflowNotice>}
     {busy && <WorkflowNotice title="Processing your files">{processingMessage} Please keep this page open.</WorkflowNotice>}
-    {!CLOUD_MODE && (health.r2_configured || clerkEnabled) && (
-      <details className="cloud-bar"><summary>Storage settings</summary>
-        <label>Storage workflow
-          <select value={storageMode} onChange={e => {setStorageMode(e.target.value as 'local' | 'r2'); resetFilesAndResolutions();}}>
-            <option value="r2">Company cloud storage</option>
-            <option value="local">Process on this computer</option>
-          </select>
-        </label>
-      </details>
-    )}
-    {!useR2 && !CLOUD_MODE && <details className="cloud-bar"><summary>Processing settings <span>{browserProcessing?'This browser':'Python server'}</span></summary><label>Process Excel files with<select disabled={busy} value={processingMode} onChange={e=>{browserEngine.current?.dispose();browserEngine.current=null;setProcessingMode(e.target.value as 'browser'|'server');resetFilesAndResolutions();}}><option value="browser">This browser</option><option value="server">Python server</option></select></label><p>{browserProcessing?'Request, inventory, allocation, QR codes and Excel exports are processed here. The Excel engine loads on first use.':'Workbook files are sent to your configured Python API for processing.'}</p></details>}
     {storageNotice && <p role="status">{storageNotice}</p>}
     <form className="source-form" hidden={step !== 0} key={flow} onSubmit={validate}>
       <div className="section-heading"><div><div className="eyebrow">STEP 01 · PREPARE</div><h2>Start with your customer request</h2><p>Add the request, use the latest inventory and choose SGL or Online stock.</p></div><span className="file-badge">Excel files · XLSX / XLSM</span></div>
@@ -850,7 +723,6 @@ function PickWorkspace({
       {isSalesOrder && step===1 && <OrderReview aiAvailable={health.ai?.stock_suggestions_available} askAI={askAIStock} rows={result.rows} busy={busy} category={stockCategory} select={applySelectTuple} restore={clearRowDecision} exclude={async (key,reason)=>{await runValidation({...decisions,[key]:{action:'exclude',reason,stock_category:decisions[key]?.stock_category}},result.file_hashes);}} changeCategory={(key,category)=>runValidation({...decisions,[key]:{action:'',stock_category:category}},result.file_hashes)}/>}
       <div className={`legacy-review ${isSalesOrder?'sales-order-legacy':''}`}>
       <div className="source-summary">
-        {activeJobId && <p><strong>R2 Job ID</strong> {activeJobId}</p>}
         <p><strong>Request</strong> {request?.name} {result.file_hashes?.request && <small>(SHA-256: {result.file_hashes.request.slice(0, 12)}…)</small>}</p>
         <p><strong>Inventory</strong> {inventory?.name} {result.file_hashes?.inventory && <small>(SHA-256: {result.file_hashes.inventory.slice(0, 12)}…)</small>}</p>
         {isSalesOrder && <p><strong>Item Master</strong> {itemMaster?.name || (result.item_master_rows ? `Embedded (${result.item_master_rows} items)` : 'Not supplied (default UOM NOS, no variant expansion)')}</p>}

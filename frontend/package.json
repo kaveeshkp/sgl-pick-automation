@@ -6,20 +6,29 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc && vite build",
-    "prepare:browser": "node scripts/prepare-browser-runtime.mjs",
-    "prebuild": "npm run prepare:browser",
-    "predev": "npm run prepare:browser"
+    "test": "node --experimental-strip-types --test ../tests/isoWeek.test.mjs ../tests/requestMetadata.test.mjs ../tests/browserExcel.test.mjs ../tests/excel-contract.test.mjs"
   },
   "dependencies": {
-    "pyodide": "314.0.8",
+    "decimal.js": "10.6.0",
+    "exceljs": "4.4.0",
+    "fflate": "0.8.4",
+    "qrcode": "1.5.4",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "jsqr": "1.4.0",
+    "prettier": "3.6.2",
     "typescript": "^5.7.0",
     "vite": "^6.0.0"
+  },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "0.12.5"
+    }
   }
 }

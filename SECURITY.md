@@ -1,9 +1,11 @@
 # Security and private data
 
-Do not commit passwords, API tokens, `.env` files, user databases, customer workbooks, allocation exports or generated picks. The owner has chosen a public repository. Keep credentials, account databases and customer records outside Git.
+Keep passwords, tokens, server secrets, account databases, customer workbooks and generated picks outside Git. The repository is public at the owner's request. Report vulnerabilities privately; never attach real company records or credentials to a public issue.
 
-The supported main application uses first-party accounts with administrator approval. Bootstrap the first administrator locally using `setup-admin.ps1`. No default password exists. Accounts and session data are stored in the ignored `data` directory. Passwords are hashed; sessions use HttpOnly cookies and CSRF verification. The product currently allows any non-empty password at the owner's request; no minimum strength is enforced. Use HTTPS when hosting outside localhost.
+Accounts and sessions use Cloudflare Worker/D1. The Vercel gateway and private password service have separate server secrets. Bootstrap the administrator privately using `npm run setup:admin`. There is no default production password or public bootstrap route. Users require approval; server-side role/status checks protect administrator actions. Passwords use salted scrypt and sessions use HttpOnly cookies and CSRF checks. The requested product policy allows any non-empty password up to 128 characters. HTTPS is required outside localhost.
 
-Cloud Worker/D1 code is experimental and not the main application. Cloud authentication writes are disabled in its template until hosting capacity and same-origin routing are verified. Older Clerk/R2 backend code is retained for compatibility and tests; those integrations are not required for the main local workflow.
+Excel processing runs in the browser and preserves literal input strings; only application-generated totals become formulas. Workbook processing does not provide authoritative WMS allocation or shared inventory reservation. Browser files are stored per account on the current device. Real job, print and deployed hosting checks remain separate from synthetic tests.
 
-Report vulnerabilities privately to the repository owner. Do not attach real credentials or company records to a public issue. If a credential is committed, revoke/rotate it first; removing it from the latest commit alone does not remove it from Git history.
+Never set LOCAL_AUTH_TEST in deployed settings. Local integration tests are bound to loopback and use a separate synthetic D1 store. Authentication writes are disabled by default in the deployment template until settings are connected. No billing or live cloud resource is changed automatically by the test/build scripts.
+
+If a credential enters Git, revoke it first. Removing it from the latest commit does not remove it from Git history.

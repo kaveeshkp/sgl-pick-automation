@@ -5,12 +5,6 @@
 !/.env.example
 !/README.md
 !/SECURITY.md
-!/requirements.txt
-!/pytest.ini
-!/setup-admin.ps1
-!/start-local.ps1
-!/start-ai-preview.ps1
-!/backend/
 !/frontend/
 !/tests/
 !/docs/

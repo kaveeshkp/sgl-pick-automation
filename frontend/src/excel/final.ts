@@ -1,0 +1,281 @@
+import { ExcelJS, style, bytes } from "./export.ts";
+import { sheetRecords, table, text, whole, fail } from "./io.ts";
+import type { Data, Input } from "./io.ts";
+import { identityKeys } from "./allocation.ts";
+import { qrPNG, base64 } from "./qr.ts";
+import { drawingCompatibility } from "./compat.ts";
+export async function finalPick(
+  outbound: Input,
+  allocation: Input,
+  options: Data,
+) {
+  if (options.report_complete !== "true")
+    fail("Confirm the allocation report is complete for this job");
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(drawingCompatibility(outbound) as any);
+  if (
+    !wb.getWorksheet("OutBound MASTER") ||
+    !wb.getWorksheet("OutBound Detail")
+  )
+    fail("Upload the saved HighJump outbound workbook");
+  const sequence = text(options.outlet_sequence);
+  if (sequence && (!/^\d+$/.test(sequence) || Number(sequence) < 1))
+    fail("Outlet sequence must be a positive whole number");
+  const masterSheet = wb.getWorksheet("OutBound MASTER")!,
+    header = masterSheet.getRow(1),
+    columns = new Map<string, number>();
+  header.eachCell((c, n) => columns.set(text(c.value), n));
+  for (const row of masterSheet.getRows(
+    2,
+    Math.max(0, masterSheet.rowCount - 1),
+  ) || [])
+    for (const [key, value] of [
+      ["SHIP_TO_ZIP", text(options.job_id_override)],
+      [
+        "ARRIVE_DATE",
+        options.arrival_date_override
+          ? new Date(options.arrival_date_override + "T00:00:00Z")
+          : null,
+      ],
+    ] as [string, any][])
+      if (value && columns.has(key))
+        row.getCell(columns.get(key)!).value = value;
+  const masters = new Map<string, Data>();
+  for (const r of sheetRecords(outbound, "OutBound MASTER")) {
+    const load = text(r.LOAD_ID);
+    if (!load || masters.has(load))
+      fail("Master must contain one unique row per Load ID");
+    masters.set(load, {
+      ...r,
+      ...(options.job_id_override
+        ? { SHIP_TO_ZIP: options.job_id_override }
+        : {}),
+      ...(options.arrival_date_override
+        ? { ARRIVE_DATE: options.arrival_date_override }
+        : {}),
+    });
+  }
+  const demand = new Map<string, Data>(),
+    tuples = new Map<string, Set<string>>();
+  for (const r of sheetRecords(outbound, "OutBound Detail")) {
+    const load = text(r.DISPLAY_ORDER_NMBER),
+      item = text(r.DISPLAY_ITEM_NUMBER);
+    if (!masters.has(load) || !item)
+      fail("Detail has an unknown Load ID or missing item");
+    if (text(r.ORDER_UOM).toUpperCase() !== "NOS")
+      fail("Sticker conversion is only defined for NOS units");
+    const attrs = Array.from({ length: 11 }, (_, i) =>
+        text(r[`GEN_ATTRIBUTE_VALUE${i + 1}`]),
+      ),
+      key = JSON.stringify([load, item, attrs]),
+      pair = JSON.stringify([load, item]);
+    if (!demand.has(key)) demand.set(key, { load, item, attrs, qty: 0 });
+    demand.get(key)!.qty += whole(r.QTY);
+    if (!tuples.has(pair)) tuples.set(pair, new Set());
+    tuples.get(pair)!.add(JSON.stringify(attrs));
+  }
+  if (!demand.size) fail("Outbound workbook has no demand");
+  if ([...tuples.values()].some((set) => set.size > 1))
+    fail(
+      "Allocation cannot distinguish multiple attribute tuples for the same load/item",
+    );
+  const allocated = new Map<string, number>(),
+    locations = new Map<string, { location: string; qty: number }[]>(),
+    seen = new Set<string>(),
+    source: any[][] = [];
+  for (const record of table(allocation, [
+    "load id",
+    "item number",
+    "quantity",
+    "pick location",
+    "pick id",
+  ])) {
+    const r = record.values,
+      load = text(r["load id"]);
+    if (!masters.has(load)) continue;
+    let item = text(r["item number"]);
+    if (!tuples.has(JSON.stringify([load, item])) && item.startsWith("SGL-"))
+      item = item.slice(4);
+    const pair = JSON.stringify([load, item]);
+    if (!tuples.has(pair))
+      fail(`Allocation item ${item} is absent from exported load ${load}`);
+    const pick = text(r["pick id"]),
+      identity = JSON.stringify(identityKeys.map((k) => text(r[k])));
+    if (!pick || seen.has(identity))
+      fail(`Missing Pick ID or duplicated allocation row for ${pick}`);
+    seen.add(identity);
+    const qty = whole(r.quantity),
+      location = text(r["pick location"]);
+    if (qty && !location) fail(`Missing location for Pick ID ${pick}`);
+    allocated.set(pair, (allocated.get(pair) || 0) + qty);
+    if (!locations.has(pair)) locations.set(pair, []);
+    locations.get(pair)!.push({ location, qty });
+    source.push([load, item, pick, qty, location, record.row]);
+  }
+  for (const name of ["Sheet1", "Summary", "Sticker", "Allocation Data"]) {
+    const s = wb.getWorksheet(name);
+    if (s) wb.removeWorksheet(s.id);
+  }
+  // Retained inputs keep literal/cached values; only generated totals are formulas.
+  wb.eachSheet((s) =>
+    s.eachRow((row) =>
+      row.eachCell((c) => {
+        if (c.type === ExcelJS.ValueType.Formula)
+          c.value = (c.value as any).result ?? null;
+      }),
+    ),
+  );
+  const grouped = wb.addWorksheet("Sheet1");
+  grouped.addRow([
+    "DISPLAY_ORDER_NMBER",
+    "DISPLAY_ITEM_NUMBER",
+    "GEN_ATTRIBUTE_VALUE1",
+    "GEN_ATTRIBUTE_VALUE2",
+    "Sum of QTY",
+  ]);
+  const summary = wb.addWorksheet("Summary");
+  summary.addRow([
+    "DISPLAY_ORDER_NMBER",
+    "DISPLAY_ITEM_NUMBER",
+    "Item QR",
+    "GEN_ATTRIBUTE_VALUE2",
+    "Pick ID QR (Load ID)",
+    "Load ID",
+    "Load ID QR",
+    "Order QTY",
+    "Allocated QTY",
+    "Locations",
+  ]);
+  const shown = new Set<string>(),
+    counts = new Map<string, number>(),
+    shortages: number[] = [];
+  let orderedTotal = 0,
+    allocatedTotal = 0;
+  for (const { load, item, attrs, qty } of demand.values()) {
+    grouped.addRow([load, item, attrs[0], attrs[1], qty]);
+    const pair = JSON.stringify([load, item]),
+      actual = allocated.get(pair) || 0;
+    if (actual > qty) fail(`Allocation exceeds demand for ${load}/${item}`);
+    const where = (locations.get(pair) || [])
+        .filter((r) => r.qty)
+        .map((r) => `${r.location}(${r.qty})`)
+        .join(" , "),
+      first = !shown.has(load);
+    shown.add(load);
+    const row = summary.addRow([
+      load,
+      item,
+      null,
+      attrs[1],
+      null,
+      first ? load : null,
+      null,
+      qty,
+      actual,
+      where || "Not Available",
+    ]);
+    row.height = 66;
+    if (actual < qty) shortages.push(row.number);
+    const codes: [number, string][] = [[3, item]];
+    if (first) codes.push([5, load], [7, load]);
+    for (const [column, value] of codes) {
+      const id = wb.addImage({
+        base64: "data:image/png;base64," + base64(qrPNG(value)),
+        extension: "png",
+      });
+      summary.addImage(id, {
+        tl: { col: column - 1, row: row.number - 1 },
+        ext: { width: 82, height: 82 },
+        editAs: "oneCell",
+      });
+    }
+    counts.set(load, (counts.get(load) || 0) + actual);
+    orderedTotal += qty;
+    allocatedTotal += actual;
+  }
+  const last = summary.rowCount;
+  summary.addRow([
+    "Grand Total",
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    { formula: `SUM(H2:H${last})`, result: orderedTotal },
+    { formula: `SUM(I2:I${last})`, result: allocatedTotal },
+  ]);
+  const sticker = wb.addWorksheet("Sticker");
+  sticker.addRow([
+    "Load ID",
+    "Order#",
+    "Of",
+    "Route Code",
+    "Outlet Code",
+    "Outlet Seq",
+    "Delivery Date",
+    "Total QTY",
+  ]);
+  for (const [load, master] of masters) {
+    const count = counts.get(load) || 0;
+    for (let n = 1; n <= count; n++) {
+      const route = text(master.SHIP_TO_ADDR3),
+        code =
+          (route.toUpperCase() === "NO-ROUTE" ? route : route.slice(0, 4)) ||
+          text(options.route_code);
+      if (!code) fail(`Missing route for load ${load}`);
+      let seq = text(master.LOAD_SEQ);
+      if (!seq && ["", "NO-OUTLET"].includes(text(master.SHIP_TO_CITY))) {
+        seq = sequence;
+        if (!seq)
+          fail(
+            `Enter the sticker outlet sequence for special load ${load}; it cannot be inferred from Load ID`,
+          );
+      }
+      seq = seq || load.split("-").at(-1)!;
+      sticker.addRow([
+        load,
+        load,
+        `${n}-${count}`,
+        code,
+        master.SHIP_TO_CITY,
+        /^\d+$/.test(seq) ? Number(seq) : seq,
+        master.SHIP_TO_NAME,
+        allocatedTotal,
+      ]);
+    }
+  }
+  const clean = wb.addWorksheet("Allocation Data");
+  clean.addRow([
+    "Load ID",
+    "Item Number",
+    "Pick ID",
+    "Quantity",
+    "Pick Location",
+    "Source Row",
+  ]);
+  clean.addRows(source);
+  for (const s of [grouped, summary, sticker, clean]) {
+    style(s);
+    for (let c = 1; c <= s.columnCount; c++)
+      s.getColumn(c).width = c === 10 ? 55 : 24;
+    s.pageSetup = {
+      orientation: "landscape",
+      paperSize: 9,
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      printTitlesRow: "1:1",
+    };
+  }
+  for (const n of shortages)
+    for (let c = 1; c <= summary.columnCount; c++)
+      summary.getCell(n, c).fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: "FFFCE4EC" },
+      };
+  summary.lastRow!.eachCell((c) => (c.font = { bold: true }));
+  wb.calcProperties.fullCalcOnLoad = true;
+  return bytes(wb);
+}

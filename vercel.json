@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "npm --prefix frontend ci",
-  "buildCommand": "python3 -m pip install --target /tmp/sgl-build-libs openpyxl==3.1.5 et-xmlfile==2.0.0 qrcode==8.2 && PYTHONPATH=/tmp/sgl-build-libs VITE_CLOUD_MODE=true npm --prefix frontend run build",
+  "buildCommand": "VITE_CLOUD_MODE=true npm --prefix frontend run build",
   "outputDirectory": "frontend/dist",
   "functions": {"api/**/*.js": {"maxDuration": 30}},
   "rewrites": [{"source": "/api/internal/password", "destination": "/api/password"}],

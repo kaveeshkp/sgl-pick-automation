@@ -1,6 +1,6 @@
 # Vercel + Cloudflare D1 hosting
 
-This setup removes the **Python web server** from hosting. The Python Excel code runs in the browser through WebAssembly. Python is used only during the frontend build to package pure-Python libraries and optionally for the one-time administrator seed.
+This is the TypeScript/JavaScript hosting setup. Excel rules, reading/writing, QR and sticker generation run directly in a TypeScript Web Worker. No Python or WebAssembly runtime is used during development, build or hosting.
 
 ## Responsibilities
 
@@ -18,7 +18,7 @@ The gateway and password service use **two different random server secrets**, at
 
 ## Prepare the deployments
 
-1. In Vercel, import `kaveeshkp/sgl-pick-automation`. Set **Root Directory to the repository root**, not `frontend`. The root `vercel.json` installs frontend dependencies, packages Excel libraries and builds with `VITE_CLOUD_MODE=true`. It deploys only static output and `api/*.js` Node functions. No Python HTTP service is deployed.
+1. In Vercel, import `kaveeshkp/sgl-pick-automation`. Set **Root Directory to the repository root**, not `frontend`. The root `vercel.json` installs frontend dependencies, packages Excel libraries and builds for the browser engine. It deploys only static output and `api/*.js` Node functions. The frontend build uses Node.js only.
 2. Obtain the stable HTTPS Vercel hostname. Keep `VITE_API_BASE_URL` empty. Use one exact production origin, without a trailing slash. Preview hostnames do not automatically gain authentication access.
 3. Copy `worker-proof/wrangler.cloud.jsonc.example` to the ignored `worker-proof/wrangler.cloud.jsonc`. Enter the intended D1 database ID/name, `APP_ORIGIN` equal to that Vercel origin and `KDF_SERVICE_URL` equal to `https://YOUR-APP.vercel.app/api/internal/password`. Keep `AUTH_WRITES_ENABLED` as `false` until both deployments and secrets are configured. Do not copy the localhost test configuration.
 4. Add these **Vercel server environment variables**, using the values in [cloud/.env.example](../cloud/.env.example) as a template:
@@ -44,10 +44,10 @@ Replace `sgl-pick-test` if you selected a different database. These schemas are 
 From the repository root, run:
 
 ```powershell
-.venv/Scripts/python.exe worker-proof/create_cloud_admin.py
+node scripts/create-cloud-admin.mjs
 ```
 
-Enter email, name and password privately. Password typing is invisible. This writes a salted hash to the ignored `worker-proof/private/cloud-admin.sql`. From `worker-proof`, apply it to the selected database:
+Enter email, name and password privately. Password entry is masked. This writes a salted hash to the ignored `worker-proof/private/cloud-admin.sql`. From `worker-proof`, apply it to the selected database:
 
 ```powershell
 node node_modules/wrangler/bin/wrangler.js d1 execute sgl-pick-test --remote --config wrangler.cloud.jsonc --file private/cloud-admin.sql
@@ -65,7 +65,7 @@ node node_modules/wrangler/bin/wrangler.js deploy --config wrangler.cloud.jsonc
 
 Redeploy Vercel after setting its environment variables. Set the Worker's `AUTH_WRITES_ENABLED` to the string `true` and deploy once both services are connected. Check `/api/health` on the **Vercel** site, then sign in, register a synthetic operator, approve it, sign out and sign back in. Direct Worker access is deliberately denied without the gateway secret.
 
-Cloud mode hides Python processing and the experimental R2 switch. Optional AI endpoints are disabled in this hosting setup. Item Master, inventory, retained outbound files and recent job files stay in browser storage per account; this does not add cross-device/cloud workbook storage. Real job verification is intentionally deferred until hosting is complete.
+The app has one browser processing path; the former server/R2 switches were removed. Optional AI endpoints are disabled in this hosting setup. Item Master, inventory, retained outbound files and recent job files stay in browser storage per account; this does not add cross-device/cloud workbook storage. Real job verification is intentionally deferred until hosting is complete.
 
 ## Automated checks
 

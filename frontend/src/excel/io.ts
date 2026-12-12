@@ -1,0 +1,319 @@
+import * as XLSX from "xlsx";
+import Decimal from "decimal.js";
+export type Data = Record<string, any>;
+export type Input = ArrayBuffer | Uint8Array;
+export type RecordRow = { row: number; sheet: string; values: Data };
+export const ATTRIBUTES = [
+  "color",
+  "size",
+  "style",
+  "supplier",
+  "plant",
+  "client so",
+  "client so line",
+  "po cust dec",
+  "customer ref number",
+  "item id",
+  "invoice number 1",
+];
+export const ATTRIBUTE_LABELS = [
+  "Color (Attr1)",
+  "Size (Attr2)",
+  "Style (Attr3)",
+  "Supplier (Attr4)",
+  "Plant (Attr5)",
+  "Client So (Attr6)",
+  "Client So Line (Attr7)",
+  "Po Cust Dec (Attr8)",
+  "Customer Ref Number (Attr9)",
+  "Item Id (Attr10)",
+  "Invoice Number 1 (Attr11)",
+];
+export const SUFFIXES = ["-IN", "-CA", "-CS", "-M", "-BB"];
+export const ALIASES: Record<string, string> = {
+  "request no": "approved no",
+  "load id": "approved no",
+  display_order_nmber: "approved no",
+  "requested location": "req location",
+  "picked location": "req location",
+  outlet: "req location",
+  display_item_number: "item code",
+  "approved qty": "req qty",
+  "sum of approved qty": "req qty",
+  "ordered qty": "req qty",
+  qty: "req qty",
+  "item qty": "req qty",
+  "qty or serial number": "req qty",
+  "route seq": "route sq",
+  "invoice number1": "invoice number 1",
+};
+export function text(value: any): string {
+  return value == null
+    ? ""
+    : value instanceof Date
+      ? value
+          .toISOString()
+          .replace("T", " ")
+          .replace(/\.000Z$/, "")
+      : typeof value === "boolean"
+        ? value
+          ? "True"
+          : "False"
+        : String(value).trim();
+}
+export function fail(message: string): never {
+  throw Error(message);
+}
+export function decimal(value: any): Decimal {
+  const n = new Decimal(text(value) || "NaN");
+  if (!n.isFinite()) fail("Invalid quantity");
+  return n;
+}
+export function whole(value: any): number {
+  const n = decimal(value);
+  if (n.isNegative() || !n.isInteger() || !Number.isSafeInteger(n.toNumber()))
+    fail("Sticker generation requires whole non-negative NOS quantities");
+  return n.toNumber();
+}
+export async function sha(input?: Input | string): Promise<string> {
+  if (input == null || (typeof input === "string" && !input.length)) return "";
+  const bytes =
+    typeof input === "string"
+      ? new TextEncoder().encode(input)
+      : new Uint8Array(input);
+  return Array.from(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+    (n) => n.toString(16).padStart(2, "0"),
+  ).join("");
+}
+// Match the historical settings fingerprint so saved review decisions stay bound.
+export function canonical(value: any): string {
+  if (Array.isArray(value)) return "[" + value.map(canonical).join(", ") + "]";
+  if (value && typeof value === "object")
+    return (
+      "{" +
+      Object.keys(value)
+        .sort()
+        .map((key) => canonical(key) + ": " + canonical(value[key]))
+        .join(", ") +
+      "}"
+    );
+  return JSON.stringify(value).replace(
+    /[\u007f-\uffff]/g,
+    (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
+  );
+}
+export function strictJSON(value: string): Data {
+  const parsed = JSON.parse(value);
+  const stack: { object: boolean; key: boolean; seen: Set<string> }[] = [];
+  for (const [token] of value.matchAll(/"(?:\\.|[^"\\])*"|[{}\[\],:]/g)) {
+    const top = stack.at(-1);
+    if (token === "{") stack.push({ object: true, key: true, seen: new Set() });
+    else if (token === "[")
+      stack.push({ object: false, key: false, seen: new Set() });
+    else if (token === "}" || token === "]") stack.pop();
+    else if (token === "," && top?.object) top.key = true;
+    else if (token.startsWith('"') && top?.object && top.key) {
+      const key = JSON.parse(token);
+      if (top.seen.has(key))
+        fail(`Duplicate key '${key}' in resolutions JSON payload`);
+      top.seen.add(key);
+      top.key = false;
+    }
+  }
+  if (!parsed || Array.isArray(parsed) || typeof parsed !== "object")
+    fail("Invalid resolutions JSON payload");
+  return parsed;
+}
+const books = new WeakMap<object, XLSX.WorkBook>();
+export function book(input: Input): XLSX.WorkBook {
+  let wb = books.get(input);
+  if (!wb) {
+    wb = XLSX.read(input, {
+      type: "array",
+      dense: true,
+      cellDates: true,
+      cellFormula: false,
+      cellHTML: false,
+    });
+    books.set(input, wb);
+  }
+  return wb;
+}
+export function rows(input: Input, name: string): any[][] {
+  const sheet = book(input).Sheets[name];
+  if (!sheet) fail(`Missing worksheet '${name}'`);
+  if (!sheet["!ref"]) return [];
+  const range = XLSX.utils.decode_range(sheet["!ref"]);
+  if (range.e.r > 250000 || range.e.c > 2000)
+    fail(
+      "Worksheet dimensions exceed the supported limit. Remove unused formatted rows or columns.",
+    );
+  const dense = (sheet as any)["!data"];
+  const result = [];
+  for (let r = 0; r <= range.e.r; r++) {
+    const values = [];
+    for (let c = 0; c <= range.e.c; c++) {
+      const cell = dense
+        ? dense[r]?.[c]
+        : sheet[XLSX.utils.encode_cell({ r, c })];
+      values.push(
+        cell?.t === "e"
+          ? cell.w || XLSX.utils.format_cell(cell)
+          : (cell?.v ?? null),
+      );
+    }
+    result.push(values);
+  }
+  return result;
+}
+export function table(
+  input: Input,
+  required: string[],
+  aliases: Record<string, string> = {},
+  sheetName?: string,
+  duplicateNonRequired = false,
+  stop = 200,
+  headerRow?: number,
+): RecordRow[] {
+  const wb = book(input);
+  if (sheetName && !wb.SheetNames.includes(sheetName))
+    fail(`Missing worksheet '${sheetName}'`);
+  const candidates: RecordRow[][] = [];
+  for (const name of sheetName ? [sheetName] : wb.SheetNames) {
+    const data = rows(input, name);
+    for (let index = 0; index < Math.min(20, data.length); index++) {
+      const headers = data[index].map(
+        (v) => aliases[text(v).toLowerCase()] || text(v).toLowerCase(),
+      );
+      if (
+        !required.every((key) => headers.includes(key)) ||
+        (headerRow !== undefined && headerRow !== index + 1)
+      )
+        continue;
+      const checked = headers.filter(
+        (h) => h && (duplicateNonRequired ? required.includes(h) : true),
+      );
+      if (new Set(checked).size !== checked.length)
+        fail(`Duplicate headers in ${name}, row ${index + 1}`);
+      let count = headers.length;
+      while (count && !headers[count - 1]) count--;
+      const unique = new Map<string, number>();
+      headers.slice(0, count).forEach((h, i) => {
+        if (h && !unique.has(h)) unique.set(h, i);
+      });
+      const records: RecordRow[] = [];
+      let empty = 0;
+      for (let r = index + 1; r < data.length; r++) {
+        const row = data[r].slice(0, count);
+        if (row.some((v) => v !== null && v !== "")) {
+          empty = 0;
+          records.push({
+            row: r + 1,
+            sheet: name,
+            values: Object.fromEntries(
+              [...unique].map(([h, i]) => [h, row[i] ?? null]),
+            ),
+          });
+        } else if (stop > 0 && ++empty >= stop) break;
+      }
+      candidates.push(records);
+      break;
+    }
+  }
+  if (candidates.length !== 1)
+    fail(
+      `Expected one sheet with columns ${JSON.stringify([...required].sort())}; found ${candidates.length}`,
+    );
+  return candidates[0];
+}
+export function sheetRecords(input: Input, name: string): Data[] {
+  const data = rows(input, name);
+  const headers = data[0] || [];
+  return data
+    .slice(1)
+    .filter((row) => row.some((v) => v != null))
+    .map((row) =>
+      Object.fromEntries(headers.map((h, i) => [h, row[i] ?? null])),
+    );
+}
+export async function previewColumns(input: Input, sheet = "", header = 1) {
+  if (!Number.isInteger(header) || header < 1 || header > 20)
+    fail("Header row must be between 1 and 20");
+  const wb = book(input),
+    name = sheet || wb.SheetNames[0];
+  if (!wb.Sheets[name]) fail("Selected worksheet was not found");
+  const headers = (rows(input, name)[header - 1] || [])
+    .slice(0, 80)
+    .map(text)
+    .filter(Boolean);
+  if (!headers.length || headers.some((h) => h.length > 150))
+    fail("Select a header row containing short column names");
+  if (new Set(headers.map((h) => h.toLowerCase())).size !== headers.length)
+    fail("Selected header row has duplicate names; choose a different row");
+  return {
+    sheets: wb.SheetNames,
+    sheet: name,
+    header_row: header,
+    headers,
+    file_hash: await sha(input),
+  };
+}
+export async function columnMapping(input: Input, mapping: Data) {
+  if (!mapping || mapping.file_hash !== (await sha(input)))
+    fail(
+      "Column mapping belongs to a different request file. Review it again.",
+    );
+  const preview = await previewColumns(
+      input,
+      text(mapping.sheet),
+      mapping.header_row ?? 1,
+    ),
+    columns = mapping.columns;
+  if (
+    !columns ||
+    Array.isArray(columns) ||
+    typeof columns !== "object" ||
+    !Object.keys(columns).length
+  )
+    fail("Confirm the request column mapping first");
+  const fields = [
+    "item code",
+    "req qty",
+    "req location",
+    "approved no",
+    "route sq",
+    "job id",
+    "route",
+    "comments",
+    "sales order no",
+    "customer name",
+  ];
+  const aliases = { ...ALIASES },
+    headers = preview.headers.map((h) => h.toLowerCase());
+  for (const [source, target] of Object.entries(columns)) {
+    if (
+      !headers.includes(source.toLowerCase()) ||
+      !fields.includes(target as string)
+    )
+      fail("Column mapping contains an unknown source or target");
+    if (
+      ["sales order no", "sales order number"].includes(source.toLowerCase()) &&
+      target === "approved no"
+    )
+      fail(
+        "Sales Order No is a sales reference, not a Load ID. Use special-order setup.",
+      );
+    aliases[source.toLowerCase()] = target as string;
+  }
+  const mapped = headers.map((h) => aliases[h] || h);
+  if (new Set(mapped).size !== mapped.length)
+    fail("Two columns map to the same field; keep only one mapping");
+  if (
+    !["item code", "req qty", "req location"].every((k) => mapped.includes(k))
+  )
+    fail(
+      "Map Item Code, Quantity and Outlet / Picked Location before continuing",
+    );
+  return { preview, aliases };
+}

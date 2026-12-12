@@ -2,8 +2,19 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {hashPassword,hashForRequest} from '../worker-proof/src/cloud.mjs';
 import {gateway,passwordService} from '../cloud/hosting.mjs';
+import {adminSeed} from '../cloud/admin.mjs';
 
 const secret='synthetic-test-secret-'.repeat(4);
+test('Node administrator setup escapes SQL input and stores only a salted hash',()=>{
+  const sql=adminSeed('ADMIN@example.test',"Test O'Neil",'synthetic-password');
+  assert.ok(sql.includes("Test O''Neil"));
+  assert.ok(sql.includes("admin@example.test"));
+  assert.ok(sql.includes('scrypt:32768:8:3:'));
+  assert.ok(sql.includes("WHERE NOT EXISTS (SELECT 1 FROM sgl_accounts WHERE role='admin')"));
+  assert.ok(!sql.includes('synthetic-password'));
+  assert.throws(()=>adminSeed('bad','Name','a'));
+  assert.throws(()=>adminSeed('test@example.test','Name',''));
+});
 const env={KDF_SERVICE_SECRET:secret};
 const passwordRequest=(body,auth=secret)=>new Request('https://app.example.test/api/internal/password',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${auth}`},body:JSON.stringify(body)});
 test('password service is private and keeps the established scrypt format',async()=>{

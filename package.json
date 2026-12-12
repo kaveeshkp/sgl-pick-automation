@@ -2,6 +2,15 @@
   "name": "sgl-pick-hosting",
   "private": true,
   "type": "module",
-  "engines": {"node": "22.x"},
-  "scripts": {"test:cloud": "node --test tests/cloud-hosting.test.mjs"}
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "build": "npm --prefix frontend run build",
+    "test": "npm --prefix frontend test && node --test tests/cloud-hosting.test.mjs worker-proof/test/cloud-password.test.mjs",
+    "preview": "node scripts/preview.mjs",
+    "setup:admin": "node scripts/create-cloud-admin.mjs",
+    "check:repository": "node scripts/check_repository.mjs",
+    "test:cloud": "node tests/cloud-hosting-integration.mjs"
+  }
 }

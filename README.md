@@ -1,106 +1,57 @@
 # SGL Pick Automation
 
-Warehouse order preparation with a React/TypeScript interface and a Python/FastAPI backend. The main workflow prepares Sales Order HighJump workbooks, reconciles released-load allocations, and generates final picks with QR codes and unit stickers. Barcode and Month End validation/export are also included.
+Sales Order, Barcode and Month End pick preparation with a React/TypeScript interface. Excel files are read, validated and written in a browser Web Worker. The application no longer uses Python, FastAPI, Pyodide or a Python build step.
 
-## Current status
+## Architecture
 
-- The supported application runs locally, with first-party login, administrator approval and local SQLite account/session storage.
-- A Python-free hosting setup is prepared: Vercel serves the frontend and Node gateway/password hashing, while a Cloudflare Worker manages accounts and sessions in D1. See [deployment steps](docs/vercel-cloudflare-hosting.md). It has not been deployed by this change.
-- Excel processing defaults to a browser Web Worker running the shared Python rules through Pyodide. Reviewed inventory and Item Master files and recent job outputs can be retained in browser storage per account.
-- `worker-proof/` retains the isolated browser prototype and the Worker/D1 backend used by the prepared hosting path. The cloud connection is tested locally and is not deployed yet.
-- No HighJump upload, load release or email delivery is automated. An operator performs those external steps.
-- A GitHub push does not deploy this application. Production hosting, cloud file persistence and deployed authentication performance remain unfinished.
+- **Browser:** SheetJS reads XLSX/XLSM inputs; TypeScript applies stock/component rules; ExcelJS writes formatted outputs and embeds QR images. Decimal.js preserves inventory arithmetic. No workbooks are uploaded for processing.
+- **Vercel:** serves the app and Node functions for the same-origin API gateway and private password hashing.
+- **Cloudflare Worker + D1:** registration, administrator approval, accounts, sessions, throttling and audit records.
 
-## Browser Excel processing
+The deployment code is prepared and tested locally. Live Vercel/Cloudflare connection remains to be completed. A GitHub push alone does not create the deployments.
 
-The browser downloads a self-hosted Python runtime on first use, then processes workbooks locally without uploading them to Excel API endpoints. Initial loading can take longer; processing runs outside the interface thread. Each workbook is limited to 25 MB. The build packages pinned openpyxl, et-xmlfile and qrcode libraries from the Python environment; runtime assets are generated and excluded from Git.
+## Requirements and build
 
-Under **Processing settings**, choose **Python server** when needed. There is no automatic server fallback. Final-pick workbooks containing drawings on sheets that must be retained require this option to preserve their images. Summary QR images are generated locally in browser mode. AI file identification is available only in server processing mode.
-
-Login, account approval and optional AI still use the backend. Browser Excel processing alone does not make authentication or cloud persistence ready for static hosting.
-
-## Requirements
-
-Python 3.12, Node.js 22 and npm. PowerShell commands below run from the repository root. Customer workbooks, local credentials, account databases and generated outputs are intentionally excluded from this repository.
-
-## First local setup (Windows)
+Node.js 22 and npm only. From the repository root:
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-cd frontend
-npm ci
+npm --prefix frontend ci
 npm run build
-cd ..
-.\setup-admin.ps1
-.\start-local.ps1 -Port 18082
+npm test
 ```
 
-During administrator setup, enter your email, name and password privately. No default account is shipped. Open [http://127.0.0.1:18082](http://127.0.0.1:18082) and sign in. New operators use **Request an account**; an administrator approves them in **Administration > User management**. Stop the server with Ctrl+C.
-
-Clerk, Cloudflare accounts and API tokens are not required for this local setup. The first administrator is stored in `data/accounts.sqlite3`. Preserve a private backup of this file. It is not included in Git and is not a cloud database.
-
-After a fresh clone, every computer needs its own local setup and administrator unless a deliberate private database migration is performed. Existing company workbooks remain outside Git and are selected through the application.
-
-## Configuration
-
-Defaults work without an environment file. For optional backend settings, copy `.env.example` to `.env` and edit locally. `start-local.ps1` loads a limited list of backend variables and always starts with native authentication. Keep the default account database path when running `setup-admin.ps1` unless you explicitly configure the same `SGL_AUTH_DB` for both commands.
-
-`frontend/.env.example` documents public Vite settings. Leave `VITE_API_BASE_URL` empty for same-origin requests. Never put passwords or server API tokens in `VITE_*` variables.
-
-The older `start-ai-preview.ps1` loads a private `.env.ai` and requires Workers AI credentials. Use `start-local.ps1` for the normal application without AI. AI suggestions are optional, and experimental stock suggestions remain disabled by default.
-
-## Development
-
-Build the frontend once, then run `./start-local.ps1 -Port 8000` for the backend. In a second terminal:
+For the cloud integration test:
 
 ```powershell
-cd frontend
-npm run dev
+npm --prefix worker-proof ci
+npm run test:cloud
 ```
 
-Vite listens on port 5300 and proxies `/api` to port 8000. After frontend source changes, run `npm run build` to update the Python-served interface.
+The frozen contract suite checks 74 synthetic legacy cases: matching, stock pools, category choices, mappings, exclusions, file-bound decisions, export values/formulas, allocation guards, QR payloads/positions and sticker quantities. It contains no company workbook data. Date/week and request metadata checks run alongside it. GitHub Actions builds the app and tests the actual Node gateway/workerd/D1 account flow.
 
-## Checks
+## Hosting and accounts
 
-```powershell
-.\.venv\Scripts\python.exe -m pytest -q
-cd frontend
-npm ci
-npm run build
-node --experimental-strip-types --test ../tests/isoWeek.test.mjs ../tests/requestMetadata.test.mjs ../tests/browserExcel.test.mjs
-node ../tests/browser-engine-parity.mjs
-```
+Follow [Vercel + Cloudflare setup](docs/vercel-cloudflare-hosting.md). Import this repository into Vercel with Root Directory **repository root**. Build and output settings come from the root `vercel.json`.
 
-GitHub Actions runs synthetic Python tests and the frontend build. Three company-workbook comparison tests are skipped when their private fixtures are absent; they are not replaced by fabricated company data. Other tests create synthetic workbooks at runtime. Cloud integration checks require local Wrangler/D1 and are documented separately.
+Server configuration is documented in [cloud/.env.example](cloud/.env.example). Keep frontend API requests on the same origin. Secrets never belong in `VITE_*` variables. Create the cloud administrator with `npm run setup:admin`; it writes a salted hash to an ignored SQL seed file without changing any database. Local account databases from older versions are not migrated automatically.
 
-Before pushing, stage the intended changes and run:
-
-```powershell
-.\.venv\Scripts\python.exe scripts/check_repository.py
-git diff --cached --stat
-```
-
-The repository check rejects tracked customer workbooks, private environment files, databases and recognized credential patterns. Review the staged diff as well; pattern scanning cannot identify every secret. This repository is public at the owner's request; keep credentials, account databases and customer records outside Git. No open-source license is granted by this repository preparation.
+`npm run preview` serves the build using Node on localhost:18082 and loads optional server settings from `cloud/.env`. Authentication requires a matching configured Worker/D1 origin. For UI development, `npm --prefix frontend run dev` proxies API calls to that Node preview server.
 
 ## Workflow
 
-1. Add customer request, current inventory and Item Master; choose Normal/SGL or Online stock.
-2. Resolve ambiguous stock choices and confirm job/load metadata.
-3. Download the HighJump Master/Detail workbook, upload through the company process and release the load externally.
-4. Import the saved outbound workbook and complete allocation export.
-5. Generate the final pick workbook, summary QR codes and allocated-unit stickers.
+1. Add request, latest inventory and Item Master. Choose SGL/Normal or Online stock.
+2. The app chooses the eligible attribute group with the highest remaining stock. Override or exclude when needed.
+3. Confirm order metadata and download the HighJump Master/Detail workbook.
+4. Upload/release through the company process, then import the complete allocation report.
+5. Download final pick, summary QR codes and unit stickers.
 
-Stock-category selection remains an operator decision. The main app automatically chooses the eligible stock-attribute group with the highest remaining available quantity; operators can override any choice. Production WMS acceptance and printer output still require operator verification.
+Inventory, Item Master, retained outbound and recent job files are saved in account-scoped browser storage until replaced. This is not cross-device workbook storage. HighJump upload, load release and email delivery remain external operations. Real job verification is deferred until hosting is complete.
 
-## Documentation
+Before pushing, stage only intended files, run `npm run check:repository` and review the staged diff. Customer files, account databases, secrets and generated outputs are excluded from this public repository. No open-source license is granted.
 
-- [First-party accounts and recovery](docs/native-auth.md)
-- [Cloud Worker/D1 preparation and limitations](docs/cloud-native-auth.md)
-- [Sales Order final logic](docs/sales-order-final-logic.md)
-- [Workbook mapping analysis](docs/sales-order-mapping.md)
-- [Optional AI trial](docs/workers-ai-trial.md)
-- [Isolated Worker/browser experiments](worker-proof/README.md)
-- [Security and private data](SECURITY.md)
+## Details
 
-`docs/cloud-r2-auth-setup.md` is historical Clerk/R2 architecture, not the current local setup. Paid hosting is not assumed or enabled. Do not deploy experimental cloud authentication until password-hashing capacity and same-origin session routing are verified.
+- [Accounts and sessions](docs/native-auth.md)
+- [Sales Order logic](docs/sales-order-final-logic.md)
+- [Workbook mapping evidence](docs/sales-order-mapping.md)
+- [Security](SECURITY.md)

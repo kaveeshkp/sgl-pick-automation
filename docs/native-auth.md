@@ -1,25 +1,11 @@
-# First-party account access
+# Accounts and sessions
 
-The main frontend uses our own login/register pages. The Python API uses a local SQLite account store (`data/accounts.sqlite3`, excluded from Git), selected by `SGL_AUTH_MODE=native`. Clerk is no longer used by the frontend. Historical Clerk verifier code remains for older explicit configurations and tests; native mode does not accept Clerk bearer tokens.
+The app uses its own sign-in, account request and administrator pages. Cloudflare Worker endpoints keep accounts, session digests, throttles and audit records in D1. Vercel provides the same-origin gateway and a private Node scrypt service (N=32768, r=8, p=3). No external login provider or Python server is required.
 
-## Local setup
+Operators register as pending and need administrator approval. Only administrators can list/approve/reject/disable users. The Worker checks role and current status on protected requests; disabling access or changing a password revokes sessions. Administrator accounts cannot be changed through the operator approval controls.
 
-From the project directory run `./setup-admin.ps1` in PowerShell. Enter the administrator email, name and a non-empty password up to 128 characters. Password entry is hidden. The command refuses to create another administrator if one exists. There is no public administrator registration endpoint and no default password.
+Passwords accept non-empty input up to 128 characters, as requested. Passwords have random salts and are never stored as plaintext. Sessions use random 256-bit tokens; D1 stores SHA-256 token digests. Expiry is eight hours. Cookies are HttpOnly, Secure and SameSite=Strict with the __Host- prefix on HTTPS. Localhost HTTP uses a separate development cookie. Mutation routes require exact Origin matching and CSRF verification. CSRF values stay in React memory.
 
-Start `./start-local.ps1 -Port 18082`, then visit `http://127.0.0.1:18082`. Registered operators wait for approval. An administrator uses **Administration > User management** to approve, reject, or disable accounts. The server rechecks account status and role on every protected request; disabling an account removes its sessions immediately. The panel cannot modify administrator accounts.
+Use `npm run setup:admin` to prepare the initial cloud administrator SQL privately, then apply it to the intended D1 database. There is no public bootstrap endpoint or default production password. Existing local SQLite accounts are not uploaded or automatically migrated. Email password recovery is not implemented.
 
-Users can change their password from the header. All their sessions are revoked after a change. A server operator can recover an account with `./setup-admin.ps1 -ResetPassword`; it also revokes all sessions. This local recovery command requires access to the server files. Email recovery is not implemented.
-
-Passwords use salted scrypt (N=2^17, r=8, p=1) and are never stored in plaintext. Session tokens use 256 bits of random data; only their SHA-256 digests are stored. Sessions expire after eight hours. Cookies are HttpOnly, SameSite=Strict and Secure except on explicit localhost HTTP. Mutating requests require an allowed Origin and a session CSRF token. Login/register/password attempts have database-backed 15-minute limits. CSRF tokens are kept in React memory, not localStorage. Account and session records must be included in protected backups.
-
-## Deployment boundary
-
-This implementation is for the existing **same-origin Python app**, not a deployed Worker/D1 service. Keep the frontend and API on the same origin (for example a Vercel reverse proxy to the API); the existing Excel API fetch calls do not support cross-origin credential cookies. Require HTTPS outside localhost. Never disable Secure cookies to make a cross-site deployment work. Configure trusted reverse proxy forwarding before HTTPS termination.
-
-The Python-free Vercel/Cloudflare implementation is prepared separately; see [cloud hosting](vercel-cloudflare-hosting.md). It uses the same login UI, D1 account/session storage and private Vercel Node password hashing. Local SQLite accounts are not automatically migrated. Deployment and live performance verification remain pending.
-
-Existing Clerk-owned browser history is not automatically transferred to a newly created local account. No earlier source spreadsheets or completed jobs are deleted. Accounts can see their own saved browser history; this is not yet cloud job storage or a shared inventory reservation system.
-
-The latest generated or uploaded Sales Order outbound workbook is retained in the account-scoped browser workspace until another outbound replaces it. Editing a new customer request, inventory or stock settings does not delete that saved export. On reload the retained outbound reopens the allocation step. The operator can download or replace it there. Canceling file selection keeps the current file. Replacing the outbound clears the old allocation, its completeness confirmation and generated final-pick link, so the new order is checked independently. Browser data removal or a different device/browser requires restoring a downloaded file or saved history.
-
-References: [OWASP password storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+Follow [deployment steps](vercel-cloudflare-hosting.md) for the server secrets and origin settings. Login, registration and password changes remain disabled by default in the deployment template until configuration is complete. Browser files and history stay account-scoped in that browser; clearing browser data or using another device requires restoring files.
