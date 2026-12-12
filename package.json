@@ -1,0 +1,7 @@
+{
+  "name": "sgl-pick-hosting",
+  "private": true,
+  "type": "module",
+  "engines": {"node": "22.x"},
+  "scripts": {"test:cloud": "node --test tests/cloud-hosting.test.mjs"}
+}

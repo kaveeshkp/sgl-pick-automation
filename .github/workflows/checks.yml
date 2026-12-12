@@ -5,6 +5,20 @@ on:
 permissions:
   contents: read
 jobs:
+  cloud-hosting:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: worker-proof/package-lock.json
+      - run: node --test tests/cloud-hosting.test.mjs worker-proof/test/cloud-password.test.mjs
+      - run: npm --prefix worker-proof ci
+      - run: node tests/cloud-hosting-integration.mjs
+        env:
+          WRANGLER_SEND_METRICS: 'false'
   backend:
     runs-on: ubuntu-latest
     steps:
@@ -23,11 +37,18 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install openpyxl==3.1.5 et-xmlfile==2.0.0 qrcode==8.2 Pillow==13.0.0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      - run: node --experimental-strip-types --test ../tests/isoWeek.test.mjs ../tests/requestMetadata.test.mjs
+      - run: node --experimental-strip-types --test ../tests/isoWeek.test.mjs ../tests/requestMetadata.test.mjs ../tests/browserExcel.test.mjs
       - run: npm run build
+      - run: node ../tests/browser-engine-parity.mjs
+        env:
+          PYTHON: python

@@ -17,6 +17,10 @@
 !/worker-proof/
 !/scripts/
 !/.github/
+!/api/
+!/cloud/
+!/package.json
+!/vercel.json
 
 # Credentials and machine-specific configuration (at any depth).
 .env*
@@ -38,6 +42,7 @@ __pycache__/
 dist/
 browser-dist/
 cloud-dist/
+frontend/public/python-runtime/
 coverage/
 *.log
 *.tsbuildinfo

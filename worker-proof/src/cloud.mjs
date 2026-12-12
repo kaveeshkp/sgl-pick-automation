@@ -14,9 +14,24 @@ export function hashPassword(password,salt=randomBytes(16).toString('hex')) {
   return `scrypt:32768:8:3:${salt}:`+scryptSync(password,Buffer.from(salt,'hex'),64,{N:32768,r:8,p:3,maxmem:64*1024*1024}).toString('hex');
 }
 const dummy='scrypt:32768:8:3:'+'00'.repeat(16)+':'+'00'.repeat(64);
-function checkPassword(password,stored){
+export async function hashForRequest(password,env,salt=randomBytes(16).toString('hex')){
+  if(typeof password!=='string'||password.length<1||password.length>128)fail(422,'Enter a non-empty password, up to 128 characters.');
+  if(!env.KDF_SERVICE_URL){
+    if(env.LOCAL_AUTH_TEST==='true')return hashPassword(password,salt);
+    fail(503,'Password service is not configured.');
+  }
+  const url=new URL(env.KDF_SERVICE_URL);
+  if(url.protocol!=='https:'&&!(env.LOCAL_AUTH_TEST==='true'&&['localhost','127.0.0.1'].includes(url.hostname)))fail(503,'Password service requires HTTPS.');
+  if(!env.KDF_SERVICE_SECRET||env.KDF_SERVICE_SECRET.length<64)fail(503,'Password service is not configured.');
+  const result=await fetch(url,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json','Authorization':`Bearer ${env.KDF_SERVICE_SECRET}`},body:JSON.stringify({password,salt})});
+  if(!result.ok)fail(503,'Password service is temporarily unavailable.');
+  const data=await result.json();
+  if(typeof data.hash!=='string'||!new RegExp(`^scrypt:32768:8:3:${salt}:[a-f0-9]{128}$`).test(data.hash))fail(503,'Password service returned an invalid result.');
+  return data.hash;
+}
+async function checkPassword(password,stored,env){
   if(!/^scrypt:32768:8:3:[a-f0-9]{32}:[a-f0-9]{128}$/.test(stored))fail(503,'Account credentials require administrator recovery.');
-  return equal(hashPassword(password,stored.split(':')[4]),stored);
+  return equal(await hashForRequest(password,env,stored.split(':')[4]),stored);
 }
 function publicUser(user){return Object.fromEntries(['id','name','email','role','status'].map(key=>[key,user[key]]));}
 function cookies(request){return Object.fromEntries((request.headers.get('cookie')||'').split(';').map(x=>x.trim().split('=')).filter(x=>x.length===2));}
@@ -64,9 +79,15 @@ function sessionCookie(request,value,maxAge=TTL){
 }
 function response(data,status=200,headers={}){return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});}
 async function handler(request,env){
+  if(env.LOCAL_AUTH_TEST==='true'&&!['localhost','127.0.0.1'].includes(new URL(request.url).hostname))fail(503,'Local test configuration cannot serve public requests.');
   const db=env.DB;if(!db)fail(503,'Database is not connected.');
   const path=new URL(request.url).pathname,method=request.method;
-  if(path==='/health'&&method==='GET'){await db.prepare('SELECT 1').first();return response({ok:true,database:'connected',auth:'native',auth_writes_enabled:env.AUTH_WRITES_ENABLED==='true'});}
+  // Only the same-origin Vercel gateway is allowed to call this deployed API.
+  if(env.LOCAL_AUTH_TEST!=='true'||env.GATEWAY_SECRET){
+    if(!env.GATEWAY_SECRET||env.GATEWAY_SECRET.length<64)fail(503,'Application gateway is not configured.');
+    if(!equal(request.headers.get('x-sgl-gateway')||'',env.GATEWAY_SECRET))fail(403,'Application gateway required.');
+  }
+  if(['/health','/api/health'].includes(path)&&method==='GET'){await db.prepare('SELECT 1').first();return response({ok:true,database:'connected',auth:'native',auth_mode:'native',auth_configured:true,local_unauthenticated_allowed:false,r2_configured:false,ai:{available:false,stock_suggestions_available:false},auth_writes_enabled:env.AUTH_WRITES_ENABLED==='true'});}
   const writes=['/api/auth/register','/api/auth/login','/api/auth/password'];
   if(writes.includes(path)&&method==='POST'){
     // Remains off until deployed hashing performance and the hosting plan are verified.
@@ -76,13 +97,13 @@ async function handler(request,env){
   if(path==='/api/auth/register'&&method==='POST'){
     const body=await json(request),email=credentials(body);await throttle(db,request,'register',email);
     if(typeof body.name!=='string'||!body.name.trim()||body.name.length>100)fail(422,'Enter your name, up to 100 characters.');
-    await db.prepare("INSERT OR IGNORE INTO sgl_accounts VALUES (?,?,?,?, 'operator','pending')").bind(randomUUID(),email,body.name.trim(),hashPassword(body.password)).run();
+    await db.prepare("INSERT OR IGNORE INTO sgl_accounts VALUES (?,?,?,?, 'operator','pending')").bind(randomUUID(),email,body.name.trim(),await hashForRequest(body.password,env)).run();
     return response({message:'Request received. An administrator must approve your account before you can sign in.'});
   }
   if(path==='/api/auth/login'&&method==='POST'){
     const body=await json(request),email=credentials(body);await throttle(db,request,'login',email);
     const user=await db.prepare('SELECT * FROM sgl_accounts WHERE email=?').bind(email).first();
-    const valid=checkPassword(body.password,user?.password_hash||dummy);
+    const valid=await checkPassword(body.password,user?.password_hash||dummy,env);
     if(!valid||!user)fail(401,'Email or password is incorrect.');
     if(user.status!=='approved')fail(403,'Your account is awaiting approval or access has been stopped. Contact your administrator.');
     const session=token(),csrf=token();
@@ -118,8 +139,8 @@ async function handler(request,env){
   }
   if(path==='/api/auth/password'&&method==='POST'){
     const user=await current(db,request,env),body=await json(request);await throttle(db,request,'password',user.email);
-    if(typeof body.current_password!=='string'||body.current_password.length>128||!checkPassword(body.current_password,user.password_hash))fail(401,'Current password is incorrect.');
-    const hashed=hashPassword(body.new_password);
+    if(typeof body.current_password!=='string'||!body.current_password.length||body.current_password.length>128||!await checkPassword(body.current_password,user.password_hash,env))fail(401,'Current password is incorrect.');
+    const hashed=await hashForRequest(body.new_password,env);
     await db.batch([db.prepare('UPDATE sgl_accounts SET password_hash=? WHERE id=?').bind(hashed,user.id),db.prepare('DELETE FROM sgl_sessions WHERE user_id=?').bind(user.id)]);
     return response({ok:true},200,{'Set-Cookie':sessionCookie(request,'',0)});
   }
@@ -142,5 +163,8 @@ async function handler(request,env){
   fail(404,'Not found.');
 }
 export default {async fetch(request,env){
-  try{return await handler(request,env);}catch(error){return response({detail:error instanceof Failure?error.message:'The service could not complete this request.'},error.status||500);}
+  try{return await handler(request,env);}catch(error){
+    if(env.LOCAL_AUTH_TEST==='true'&&!(error instanceof Failure))console.error('Local authentication test failure:',error.stack);
+    return response({detail:error instanceof Failure?error.message:'The service could not complete this request.',...(env.LOCAL_AUTH_TEST==='true'?{test_error:String(error)}:{})},error.status||500);
+  }
 }};

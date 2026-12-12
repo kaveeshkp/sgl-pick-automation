@@ -5,10 +5,19 @@ Warehouse order preparation with a React/TypeScript interface and a Python/FastA
 ## Current status
 
 - The supported application runs locally, with first-party login, administrator approval and local SQLite account/session storage.
-- Excel processing in the main application runs in Python. Reviewed inventory and Item Master files and recent job outputs can be retained in browser storage per account.
-- `worker-proof/` contains separate browser-processing and Cloudflare Worker/D1 experiments. They are not integrated cloud production replacements.
+- A Python-free hosting setup is prepared: Vercel serves the frontend and Node gateway/password hashing, while a Cloudflare Worker manages accounts and sessions in D1. See [deployment steps](docs/vercel-cloudflare-hosting.md). It has not been deployed by this change.
+- Excel processing defaults to a browser Web Worker running the shared Python rules through Pyodide. Reviewed inventory and Item Master files and recent job outputs can be retained in browser storage per account.
+- `worker-proof/` retains the isolated browser prototype and the Worker/D1 backend used by the prepared hosting path. The cloud connection is tested locally and is not deployed yet.
 - No HighJump upload, load release or email delivery is automated. An operator performs those external steps.
-- A GitHub push does not deploy this application. Production hosting, cloud file persistence, main-app browser processing and deployed authentication performance remain unfinished.
+- A GitHub push does not deploy this application. Production hosting, cloud file persistence and deployed authentication performance remain unfinished.
+
+## Browser Excel processing
+
+The browser downloads a self-hosted Python runtime on first use, then processes workbooks locally without uploading them to Excel API endpoints. Initial loading can take longer; processing runs outside the interface thread. Each workbook is limited to 25 MB. The build packages pinned openpyxl, et-xmlfile and qrcode libraries from the Python environment; runtime assets are generated and excluded from Git.
+
+Under **Processing settings**, choose **Python server** when needed. There is no automatic server fallback. Final-pick workbooks containing drawings on sheets that must be retained require this option to preserve their images. Summary QR images are generated locally in browser mode. AI file identification is available only in server processing mode.
+
+Login, account approval and optional AI still use the backend. Browser Excel processing alone does not make authentication or cloud persistence ready for static hosting.
 
 ## Requirements
 
@@ -59,6 +68,8 @@ Vite listens on port 5300 and proxies `/api` to port 8000. After frontend source
 cd frontend
 npm ci
 npm run build
+node --experimental-strip-types --test ../tests/isoWeek.test.mjs ../tests/requestMetadata.test.mjs ../tests/browserExcel.test.mjs
+node ../tests/browser-engine-parity.mjs
 ```
 
 GitHub Actions runs synthetic Python tests and the frontend build. Three company-workbook comparison tests are skipped when their private fixtures are absent; they are not replaced by fabricated company data. Other tests create synthetic workbooks at runtime. Cloud integration checks require local Wrangler/D1 and are documented separately.

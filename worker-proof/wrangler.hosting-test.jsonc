@@ -1,0 +1,17 @@
+{
+  "name": "sgl-hosting-local-test",
+  "main": "src/cloud.mjs",
+  "compatibility_date": "2026-12-05",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "APP_ORIGIN": "http://127.0.0.1:18790",
+    "AUTH_WRITES_ENABLED": "true",
+    "LOCAL_AUTH_TEST": "true",
+    "KDF_SERVICE_URL": "http://127.0.0.1:18790/api/internal/password",
+    "GATEWAY_SECRET": "local-test-only-gateway-000000000000000000000000000000000000000000",
+    "KDF_SERVICE_SECRET": "local-test-only-password-00000000000000000000000000000000000000000"
+  },
+  "d1_databases": [{"binding":"DB","database_name":"sgl-hosting-local","database_id":"00000000-0000-0000-0000-000000001790"}]
+}

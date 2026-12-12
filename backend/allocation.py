@@ -52,7 +52,7 @@ def inspect_outbound_metadata(content, filename=""):
 
 
 def build_final_pick(outbound_content, allocation_content, route_code, report_complete=False,
-                     outlet_sequence="", job_id_override="", arrival_date_override=None):
+                     outlet_sequence="", job_id_override="", arrival_date_override=None, *, qr_image_factory=None):
     if not report_complete:
         raise ValueError("Confirm the allocation report is complete for this job")
     wb = load_workbook(BytesIO(outbound_content), data_only=True)
@@ -149,11 +149,14 @@ def build_final_pick(outbound_content, allocation_content, route_code, report_co
         if first:
             codes.extend([(5, load), (7, load)])
         for column, value in codes:
-            buffer = BytesIO()
-            qrcode.make(value).save(buffer, format="PNG")
-            buffer.seek(0)
-            buffers.append(buffer)
-            image = Image(buffer)
+            if qr_image_factory:
+                image = qr_image_factory(value)
+            else:
+                buffer = BytesIO()
+                qrcode.make(value).save(buffer, format="PNG")
+                buffer.seek(0)
+                buffers.append(buffer)
+                image = Image(buffer)
             image.width = image.height = 82
             summary.add_image(image, f"{get_column_letter(column)}{number}")
         by_load[load] += actual

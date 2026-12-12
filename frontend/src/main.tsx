@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import {NativeAuth, type AdminSection} from './NativeAuth';
 import {isoWeekFromDate} from './dateUtils';
 import {requestMetadata} from './requestMetadata';
+import {BrowserExcel} from './browserExcel';
 import './style.css';
 import './amber.css';
 import './glass.css';
@@ -118,8 +119,9 @@ type HealthStatus = {
 
 type TokenFetcher = () => Promise<string | null>;
 
+const CLOUD_MODE=(import.meta as unknown as {env?:Record<string,string>}).env?.VITE_CLOUD_MODE==='true';
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const API_BASE_URL = (
+const API_BASE_URL = CLOUD_MODE ? '' : (
   ((import.meta as unknown as {env?: Record<string, string>}).env?.VITE_API_BASE_URL) || ''
 ).trim().replace(/\/+$/, '');
 
@@ -171,6 +173,9 @@ function PickWorkspace({
   const [finalDownload, setFinalDownload] = useState('');
   const [health, setHealth] = useState<HealthStatus>({});
   const [healthLoaded, setHealthLoaded] = useState(false);
+  const [processingMode,setProcessingMode]=useState<'browser'|'server'>('browser');
+  const browserEngine=useRef<BrowserExcel|null>(null);
+  useEffect(()=>()=>{browserEngine.current?.dispose();browserEngine.current=null;},[]);
   const [storageMode, setStorageMode] = useState<'local' | 'r2'>('local');
   const [activeJobId, setActiveJobId] = useState('');
   const [request, setRequest] = useState<File>();
@@ -234,6 +239,7 @@ function PickWorkspace({
 
   const isSalesOrder = flow === 'sales_order';
   const useR2 = storageMode === 'r2';
+  const browserProcessing=CLOUD_MODE||(processingMode==='browser'&&!useR2);
   const sourceMetadata=requestMetadata(result?.rows || []);
   const effectiveJobId=jobId.trim() || sourceMetadata.job.value;
   const effectiveRoute=route.trim() || sourceMetadata.route.value;
@@ -242,25 +248,25 @@ function PickWorkspace({
     let active=true;setAlignment(undefined);setAlignmentError('');setAlignmentBusy(false);
     if(outboundFile && allocationFile){
       setAlignmentBusy(true);const data=new FormData();data.append('outbound',outboundFile);data.append('allocation',allocationFile);
-      buildAuthHeaders().then(headers=>fetch(apiUrl('/api/allocation-review'),{method:'POST',headers,body:data})).then(async response=>{
+      buildAuthHeaders().then(headers=>excelFetch('/api/allocation-review',{method:'POST',headers,body:data})).then(async response=>{
         const body=await response.json();if(!response.ok)throw new Error(typeof body.detail==='string'?body.detail:'Cannot compare the allocation report.');if(active)setAlignment(body);
       }).catch(e=>{if(active)setAlignmentError(e.message || String(e));}).finally(()=>{if(active)setAlignmentBusy(false);});
     }
     return ()=>{active=false;};
-  },[outboundFile,allocationFile]);
+  },[outboundFile,allocationFile,browserProcessing]);
 
   useEffect(()=>{
     let active=true;
     setOutboundMetadata(undefined);setMetadataConfirmed(false);setCorrectedJob('');setCorrectedArrival('');setStickerSequence('');
     if(outboundFile){
       const data=new FormData();data.append('outbound',outboundFile);
-      buildAuthHeaders().then(headers=>fetch(apiUrl('/api/outbound-metadata'),{method:'POST',headers,body:data})).then(async response=>{
+      buildAuthHeaders().then(headers=>excelFetch('/api/outbound-metadata',{method:'POST',headers,body:data})).then(async response=>{
         if(!response.ok)throw new Error('Could not check saved order details. Upload a valid outbound workbook.');
         const metadata=await response.json();if(active)setOutboundMetadata(metadata);
       }).catch(err=>{if(active)setError(String(err.message || err));});
     }
     return ()=>{active=false;};
-  },[outboundFile]);
+  },[outboundFile,browserProcessing]);
 
   useEffect(()=>setDetailsConfirmed(false),[jobId,route,deliveryDate,arrivalDate,week,pickLabel]);
 
@@ -276,6 +282,13 @@ function PickWorkspace({
       })
       .catch(() => setHealthLoaded(true));
   }, []);
+
+  async function excelFetch(path:string, init:RequestInit):Promise<Response> {
+    if(!browserProcessing)return fetch(apiUrl(path),init);
+    if(!(init.body instanceof FormData))throw new Error('Workbook processing requires file inputs.');
+    if(!browserEngine.current)browserEngine.current=new BrowserExcel();
+    return browserEngine.current.run(path,init.body,setProcessingMessage);
+  }
 
   async function buildAuthHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
     const headers: Record<string, string> = {...(extra || {}), ...sessionHeaders};
@@ -353,7 +366,7 @@ function PickWorkspace({
   }
   async function previewRequestColumns(file:File,sheet:string,row:number){
     const data=new FormData();data.append('request',file);data.append('sheet_name',sheet);data.append('header_row',String(row));
-    const response=await fetch(apiUrl('/api/request-columns/preview'),{method:'POST',headers:await buildAuthHeaders(),body:data});
+    const response=await excelFetch('/api/request-columns/preview',{method:'POST',headers:await buildAuthHeaders(),body:data});
     const body=await response.json();if(!response.ok)throw new Error(typeof body.detail==='string'?body.detail:'Cannot inspect columns.');return body;
   }
   async function suggestRequestColumns(headers:string[]){
@@ -382,7 +395,7 @@ function PickWorkspace({
       data.append('route_code', routeCode); data.append('report_complete', String(reportComplete));
       data.append('outlet_sequence',stickerSequence);data.append('job_id_override',correctedJob.trim());
       if(correctedArrival)data.append('arrival_date_override',correctedArrival);
-      const response = await fetch(apiUrl('/api/final-pick/sales_order'), {method: 'POST', headers: await buildAuthHeaders(), body: data});
+      const response = await excelFetch('/api/final-pick/sales_order', {method: 'POST', headers: await buildAuthHeaders(), body: data});
       if (!response.ok) {const body = await response.json(); throw new Error(body.detail || 'Final pick generation failed');}
       if (finalDownload) URL.revokeObjectURL(finalDownload);
       const finalFile = new File([await response.blob()], 'SGL_final_pick.xlsx');
@@ -471,7 +484,7 @@ function PickWorkspace({
           const resolutionObj = buildResolutionObject(nextDecisions, currentHashes);
           if (resolutionObj) data.append('resolutions', JSON.stringify(resolutionObj));
         }
-        const response = await fetch(apiUrl(`/api/validate/${flow}`), {
+        const response = await excelFetch(`/api/validate/${flow}`, {
           method: 'POST',
           headers: await buildAuthHeaders(),
           body: data,
@@ -583,7 +596,7 @@ function PickWorkspace({
         data.append('arrival_date', arrivalDate);
         data.append('week', week);
         data.append('pick_label', pickLabel);
-        const response = await fetch(apiUrl(`/api/export/${flow}`), {
+        const response = await excelFetch(`/api/export/${flow}`, {
           method: 'POST',
           headers: await buildAuthHeaders(),
           body: data,
@@ -636,7 +649,7 @@ function PickWorkspace({
         if (loadDate) data.append('load_date', loadDate);
         const resolutionObj = buildResolutionObject(decisions, result?.file_hashes);
         if (resolutionObj) data.append('resolutions', JSON.stringify(resolutionObj));
-        const response = await fetch(apiUrl('/api/review-report/sales_order'), {
+        const response = await excelFetch('/api/review-report/sales_order', {
           method: 'POST',
           headers: await buildAuthHeaders(),
           body: data,
@@ -703,10 +716,10 @@ function PickWorkspace({
     </nav>
     {administration && <><p className="nav-caption admin-nav-caption">ADMINISTRATION</p><nav aria-label="Administration"><button disabled={busy} className={administration.active?'active':''} aria-current={administration.active?'page':undefined} onClick={administration.open}>User management</button></nav></>}
     <div className="sidebar-note">
-      <span className="connection-dot"/>{useR2 ? 'Cloud workspace' : 'Local workspace'}
+      <span className="connection-dot"/>{useR2 ? 'Cloud workspace' : browserProcessing?'Browser processing':'Local workspace'}
       <p>{useR2
         ? 'Your connected order workspace.'
-        : 'Your files are processed on this computer.'}</p>
+        : browserProcessing?'Excel files are processed in this browser.':'Excel files are processed by the Python server.'}</p>
     </div>
   </aside><main>
     {administration?.active && administration.content}
@@ -725,7 +738,7 @@ function PickWorkspace({
     {isSalesOrder && <JobHistory owner={userLabel || 'local'} revision={historyRevision} busy={busy} resume={openHistoryJob}/>}
     {feedback && <WorkflowNotice title="Saved output" tone="success">{feedback}</WorkflowNotice>}
     {busy && <WorkflowNotice title="Processing your files">{processingMessage} Please keep this page open.</WorkflowNotice>}
-    {(health.r2_configured || clerkEnabled) && (
+    {!CLOUD_MODE && (health.r2_configured || clerkEnabled) && (
       <details className="cloud-bar"><summary>Storage settings</summary>
         <label>Storage workflow
           <select value={storageMode} onChange={e => {setStorageMode(e.target.value as 'local' | 'r2'); resetFilesAndResolutions();}}>
@@ -735,11 +748,12 @@ function PickWorkspace({
         </label>
       </details>
     )}
+    {!useR2 && !CLOUD_MODE && <details className="cloud-bar"><summary>Processing settings <span>{browserProcessing?'This browser':'Python server'}</span></summary><label>Process Excel files with<select disabled={busy} value={processingMode} onChange={e=>{browserEngine.current?.dispose();browserEngine.current=null;setProcessingMode(e.target.value as 'browser'|'server');resetFilesAndResolutions();}}><option value="browser">This browser</option><option value="server">Python server</option></select></label><p>{browserProcessing?'Request, inventory, allocation, QR codes and Excel exports are processed here. The Excel engine loads on first use.':'Workbook files are sent to your configured Python API for processing.'}</p></details>}
     {storageNotice && <p role="status">{storageNotice}</p>}
     <form className="source-form" hidden={step !== 0} key={flow} onSubmit={validate}>
       <div className="section-heading"><div><div className="eyebrow">STEP 01 · PREPARE</div><h2>Start with your customer request</h2><p>Add the request, use the latest inventory and choose SGL or Online stock.</p></div><span className="file-badge">Excel files · XLSX / XLSM</span></div>
       {isSalesOrder && <div className="setup-overview" aria-label="Order setup checklist"><div><span>01</span><section><b>Customer request</b><small>{request?'File selected for this order':'Add a new file for each order'}</small></section><em>{request?'Ready':'Required'}</em></div><div><span>02</span><section><b>Inventory report</b><small>{inventory?'Saved report available — check the date':'Latest export from Körber'}</small></section><em>{inventory?'Available':'Required'}</em></div><div><span>03</span><section><b>Item Master</b><small>{itemMaster?'Saved catalogue available':'Add once to identify AC components'}</small></section><em>{itemMaster?'Available':'Setup'}</em></div></div>}
-      {isSalesOrder && <AIFileAssist status={health.ai} identify={identifyFiles} apply={applyAIFiles}/>}
+      {isSalesOrder && !browserProcessing && <AIFileAssist status={health.ai} identify={identifyFiles} apply={applyAIFiles}/>}
       <fieldset disabled={busy}>
         {!isSalesOrder && <label>Pick type<select value={flow} onChange={event => changeFlow(event.target.value)}>
           <option value="barcode">Barcode Pick</option>
