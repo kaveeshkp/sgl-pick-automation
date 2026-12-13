@@ -3,8 +3,33 @@ import {test} from 'node:test';
 import {hashPassword,hashForRequest} from '../worker-proof/src/cloud.mjs';
 import {gateway,passwordService} from '../cloud/hosting.mjs';
 import {adminSeed} from '../cloud/admin.mjs';
+import routedGateway from '../api/gateway.js';
+import {readFileSync} from 'node:fs';
 
 const secret='synthetic-test-secret-'.repeat(4);
+test('Vercel nested API rewrites reach the gateway with the original authenticated path',async()=>{
+  const config=JSON.parse(readFileSync(new URL('../vercel.json',import.meta.url),'utf8'));
+  assert.equal(config.rewrites.find(rule=>rule.source==='/api/auth/:path*').destination,'/api/gateway?__sgl_path=auth/:path*');
+  assert.equal(config.rewrites.find(rule=>rule.source==='/api/cloud/:path*').destination,'/api/gateway?__sgl_path=cloud/:path*');
+  assert.equal(config.rewrites[0].source,'/api/internal/password');
+  const saved=Object.fromEntries(['APP_ORIGIN','WORKER_API_URL','GATEWAY_SECRET'].map(key=>[key,process.env[key]]));
+  Object.assign(process.env,{APP_ORIGIN:'https://app.example.test',WORKER_API_URL:'https://worker.example.test',GATEWAY_SECRET:secret});
+  const original=globalThis.fetch;const captured=[];
+  globalThis.fetch=async url=>{captured.push(String(url));return Response.json({detail:'Authentication required.'},{status:401});};
+  try{
+    for(const path of ['auth/me','auth/users/synthetic-id','cloud/jobs/synthetic-id']){
+      const req={url:'/api/gateway?__sgl_path='+path,method:path==='auth/users/synthetic-id'?'POST':'GET',headers:{origin:'https://app.example.test','content-type':'application/json'},body:{status:'approved'}};
+      const res={statusCode:0,setHeader(){},end(body){this.body=body;},writeHead(status){this.statusCode=status;}};
+      await routedGateway(req,res);
+      assert.equal(captured.at(-1),'https://worker.example.test/api/'+path);
+      assert.equal(res.statusCode,401);
+      assert.equal(JSON.parse(res.body).detail,'Authentication required.');
+    }
+  }finally{
+    globalThis.fetch=original;
+    for(const [key,value] of Object.entries(saved))if(value===undefined)delete process.env[key];else process.env[key]=value;
+  }
+});
 test('Node administrator setup escapes SQL input and stores only a salted hash',()=>{
   const sql=adminSeed('ADMIN@example.test',"Test O'Neil",'synthetic-password');
   assert.ok(sql.includes("Test O''Neil"));

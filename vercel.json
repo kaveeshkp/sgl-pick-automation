@@ -5,6 +5,10 @@
   "buildCommand": "VITE_CLOUD_MODE=true npm --prefix frontend run build",
   "outputDirectory": "frontend/dist",
   "functions": {"api/**/*.js": {"maxDuration": 30}},
-  "rewrites": [{"source": "/api/internal/password", "destination": "/api/password"}],
+  "rewrites": [
+    {"source": "/api/internal/password", "destination": "/api/password"},
+    {"source": "/api/auth/:path*", "destination": "/api/gateway?__sgl_path=auth/:path*"},
+    {"source": "/api/cloud/:path*", "destination": "/api/gateway?__sgl_path=cloud/:path*"}
+  ],
   "headers": [{"source": "/api/(.*)", "headers": [{"key":"Cache-Control","value":"no-store"}]}]
 }

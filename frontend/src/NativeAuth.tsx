@@ -33,7 +33,9 @@ export function NativeAuth({apiBase, children}:{apiBase:string;children:(user:Us
     const response=await fetch(`${apiBase}/api/auth${path}`,{method:body===undefined?'GET':'POST',credentials:'include',
       headers:{'Content-Type':'application/json',...(session?{'X-CSRF-Token':session.csrf}:{})},
       ...(body===undefined?{}:{body:JSON.stringify(body)})});
-    const data=await response.json();
+    let data;
+    try {data=await response.json();}
+    catch {throw new Error('The sign-in service is unavailable. Please try again shortly.');}
     if(!response.ok) throw new Error(typeof data.detail==='string'?data.detail:'Please check your entries and try again.');
     return data;
   }
