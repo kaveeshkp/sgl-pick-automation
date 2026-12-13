@@ -5,6 +5,16 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
-  "vars": {"APP_ORIGIN": "https://YOUR-APP.vercel.app", "AUTH_WRITES_ENABLED": "false", "KDF_SERVICE_URL": "https://YOUR-APP.vercel.app/api/internal/password"},
-  "d1_databases": [{"binding": "DB", "database_name": "sgl-pick-test", "database_id": "YOUR_D1_DATABASE_ID"}]
+  "vars": {
+    "APP_ORIGIN": "https://sgl-pick-automationn.vercel.app/",
+    "KDF_SERVICE_URL": "https://sgl-pick-automationn.vercel.app/api/internal/password",
+    "AUTH_WRITES_ENABLED": "true"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sgl-pick-test",
+      "database_id": "359496b3-4605-41a4-a8b0-b7a07d33470a"
+    }
+  ]
 }
