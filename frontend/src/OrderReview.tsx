@@ -11,7 +11,7 @@ type Props = {
   askAI: (row:ResultRow,hint:string)=>Promise<{tuple_key:string|null;reason:string}>;
 };
 const reason = (row: ResultRow) => row.status === 'matched'
-  ? (row.stock_shortfall ? 'Stock shortage' : row.auto_selected ? 'Stock selected automatically' : 'Ready to export')
+  ? (!row.ready && row.issues?.some(issue=>!issue.startsWith('Backordered')) ? 'Check order details' : row.stock_shortfall ? 'Stock shortage' : row.auto_selected ? 'Stock selected automatically' : 'Ready to export')
   : row.status === 'no_normal_stock' ? 'No stock in this category'
   : row.status === 'ambiguous_attributes' ? 'Multiple stock options'
   : row.status === 'not_found' ? 'Item not found' : 'Check order details';
@@ -58,6 +58,7 @@ export function OrderReview({rows,busy,category,select,exclude,changeCategory,re
     </aside>
     <section className="review-detail">{row ? <>
       <div className="review-item-heading"><div><h2>{row.item}</h2><p>Qty <b>{row.qty}</b> <span className="detail-divider">|</span> Outlet <b>{row.outlet}</b></p></div><span className="quiet-tag">{row.load_id}</span></div>
+      {!row.ready && row.issues?.filter(issue=>!issue.startsWith('Backordered')).map(issue=><p className="review-warning" role="alert" key={issue}>{issue}</p>)}
       <p className="review-explanation">{row.auto_selected ? 'The option with the highest remaining available stock in this category was selected automatically. You can change it below.' : row.status==='ambiguous_attributes' ? 'More than one stock record matches this item. Choose the model and supplier to use.' : row.status==='no_normal_stock' ? 'This item has no stock attributes in your selected category. Choose another category or exclude it with a reason.' : row.status==='not_found' ? 'This item is missing from the inventory report. Update the report or exclude it with a reason.' : row.stock_shortfall ? 'Available stock is below the requested quantity. The order can still be sent for allocation.' : 'Check the stock selection for this order item.'}</p>
       <div className="stock-heading"><h3>{row.auto_selected?'Selected stock':'Choose stock to use'}</h3><label>Stock source for this item<select disabled={busy} value={row.stock_category || category} onChange={e=>{setDraft({...draft,[key]:''});changeCategory(key,e.target.value);}}><option value="normal">SGL Location / Normal</option><option value="online">ONLINE Location</option><option value="other">Other stock</option></select></label></div>
       {aiAvailable && row.candidates.filter(c=>c.eligible).length>1 && row.candidates.filter(c=>c.eligible).length<=20 && <details className="ai-trial"><summary>AI trial <span>Help compare stock options</span></summary>

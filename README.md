@@ -14,6 +14,8 @@ The deployment code is prepared and tested locally. Live Vercel/Cloudflare conne
 
 Node.js 22 and npm only. From the repository root:
 
+To try the complete app in Antigravity before deployment, install frontend and Worker dependencies once, then run `npm run dev:local`. Open `http://127.0.0.1:18790` and sign in with the localhost-only account `preview@example.test` / `test`. The launcher builds the app, starts the Node gateway and local Worker, and uses a separate local D1 store under ignored `tmp/antigravity-preview`. It does not use or change live Cloudflare data. A changed local password is retained. Stop the terminal with Ctrl+C.
+
 ```powershell
 npm --prefix frontend ci
 npm run build

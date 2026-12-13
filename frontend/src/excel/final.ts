@@ -3,7 +3,7 @@ import { sheetRecords, table, text, whole, fail } from "./io.ts";
 import type { Data, Input } from "./io.ts";
 import { identityKeys } from "./allocation.ts";
 import { qrPNG, base64 } from "./qr.ts";
-import { drawingCompatibility } from "./compat.ts";
+import { drawingCompatibility, validDrawingAnchors } from "./compat.ts";
 export async function finalPick(
   outbound: Input,
   allocation: Input,
@@ -186,7 +186,6 @@ export async function finalPick(
       summary.addImage(id, {
         tl: { col: column - 1, row: row.number - 1 },
         ext: { width: 82, height: 82 },
-        editAs: "oneCell",
       });
     }
     counts.set(load, (counts.get(load) || 0) + actual);
@@ -277,5 +276,5 @@ export async function finalPick(
       };
   summary.lastRow!.eachCell((c) => (c.font = { bold: true }));
   wb.calcProperties.fullCalcOnLoad = true;
-  return bytes(wb);
+  return validDrawingAnchors(await bytes(wb));
 }

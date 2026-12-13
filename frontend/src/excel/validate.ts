@@ -15,6 +15,7 @@ import {
   columnMapping,
 } from "./io.ts";
 import type { Data, Input, RecordRow } from "./io.ts";
+import { missingOutletSequences, outletGroup } from "./routeSequence.ts";
 
 function master(input: Input) {
   const records = table(
@@ -272,6 +273,14 @@ export async function validateSales(
   if (book(request).Sheets.Sheet2)
     for (const r of rows(request, "Sheet2").slice(1))
       if (text(r[0]) && text(r[1])) sequences.set(text(r[0]), text(r[1]));
+  const automaticSequences = settings.route_sequence === "outlet_order"
+    ? missingOutletSequences(requests.map(req => ({
+        outlet: outletOverride || text(req.values["req location"]),
+        route: text(req.values.route),
+        sequence: sequenceOverride || text(req.values["route sq"]) || sequences.get(outletOverride || text(req.values["req location"])) || "",
+        loadId: loadOverride || text(req.values["approved no"]),
+      })), settings.route_sequence_overrides || {})
+    : new Map<string, string>();
   let catalogue = { items: new Map<string, Data>(), suffixes: SUFFIXES };
   if (itemMaster) catalogue = master(itemMaster);
   else {
@@ -372,7 +381,7 @@ export async function validateSales(
       item = text(v["item code"]);
     const outlet = outletOverride || text(v["req location"]),
       routeSeq =
-        sequenceOverride || text(v["route sq"]) || sequences.get(outlet) || "",
+        sequenceOverride || text(v["route sq"]) || sequences.get(outlet) || automaticSequences.get(outletGroup({outlet, route: text(v.route)})) || "",
       raw = text(v["approved no"]);
     const load_id =
       loadOverride ||
@@ -398,7 +407,9 @@ export async function validateSales(
     if (!outlet) issues.push("Requested Location (outlet) is missing");
     if (!load_id)
       issues.push(
-        "Load ID (Approved No / Request No) is missing; provide Load Date and Route Seq or a prepared request",
+        settings.route_sequence === "outlet_order"
+          ? "Load ID is missing. Add a valid Load Date and outlet; conflicting route sequences require a custom Load ID."
+          : "Load ID (Approved No / Request No) is missing; provide Load Date and Route Seq or a prepared request",
       );
     const matches = byItem.get(item) || [],
       uoms = [
@@ -541,6 +552,9 @@ export async function validateSales(
       outlet,
       route: text(v.route),
       route_seq: routeSeq,
+      ...(settings.route_sequence === "outlet_order" ? {route_sequence_source:
+        !loadOverride && (!raw || raw.includes("-MRNA-")) && !text(v["route sq"]) && !sequences.get(outlet) && automaticSequences.has(outletGroup({outlet,route:text(v.route)}))
+          ? "automatic" : "request"} : {}),
       sticker_sequence: sequenceOverride,
       job_id: text(v["job id"]),
       sales_order_no: text(v["sales order no"]),

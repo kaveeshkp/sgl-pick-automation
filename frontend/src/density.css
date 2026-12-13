@@ -1,0 +1,13 @@
+/* Desktop density requested from the 75% Edge reference. Browser zoom stays
+   under the user's control; mobile retains its existing readable sizing. */
+@media (min-width: 901px) {
+  :root { --workspace-scale: .75; zoom: var(--workspace-scale); }
+  .app-shell {
+    height: calc(100dvh / var(--workspace-scale));
+  }
+  .auth-page,
+  .auth-page.efl-auth-page {
+    min-height: calc(100dvh / var(--workspace-scale));
+    height: calc(100dvh / var(--workspace-scale));
+  }
+}

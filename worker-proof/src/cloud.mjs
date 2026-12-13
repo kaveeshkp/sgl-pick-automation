@@ -2,6 +2,7 @@ import {scryptSync, randomBytes, randomUUID, createHash, timingSafeEqual} from '
 import {Buffer} from 'node:buffer';
 
 const TTL=28800;
+const REMEMBER_TTL=30*24*60*60;
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const token=()=>randomBytes(32).toString('hex');
 const now=()=>Math.floor(Date.now()/1000);
@@ -61,6 +62,15 @@ async function throttle(db,request,action,email){
     expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END RETURNING count`).bind(sha(key),timestamp+900,timestamp,timestamp)));
   if(results.some((result,i)=>result.results[0].count>(i===0?30:8)))fail(429,'Too many attempts. Try again in 15 minutes.');
 }
+// Login has a separate failure-only window. Legacy "login" counters also
+// contained successful attempts and cannot be reused for this policy.
+async function checkLoginFailures(db,request,email){
+  const peer=request.headers.get('cf-connecting-ip')||'local';
+  const keys=[`login-failure:ip:${peer}`,`login-failure:email:${email}`];
+  const results=await db.batch(keys.map(key=>db.prepare('SELECT count,expires FROM sgl_auth_attempts WHERE key=?').bind(sha(key))));
+  if(results.some((result,i)=>result.results.some(row=>row.expires>now() && row.count>=(i===0?30:8))))
+    fail(429,'Too many failed login attempts. Try again in 15 minutes.');
+}
 async function current(db,request,env,admin=false){
   const cookie=cookies(request)[new URL(request.url).protocol==='https:'?'__Host-sgl_session':'sgl_session']||'';
   const user=await db.prepare(`SELECT a.*,s.csrf FROM sgl_accounts a JOIN sgl_sessions s ON s.user_id=a.id
@@ -75,7 +85,7 @@ async function current(db,request,env,admin=false){
 function sessionCookie(request,value,maxAge=TTL){
   const url=new URL(request.url),secure=url.protocol==='https:';
   if(!secure&&!['localhost','127.0.0.1'].includes(url.hostname))fail(503,'HTTPS is required.');
-  return `${secure?'__Host-sgl_session':'sgl_session'}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure?'; Secure':''}`;
+  return `${secure?'__Host-sgl_session':'sgl_session'}=${value}; Path=/; HttpOnly; SameSite=Strict${maxAge===null?'':`; Max-Age=${maxAge}`}${secure?'; Secure':''}`;
 }
 function response(data,status=200,headers={}){return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});}
 async function handler(request,env){
@@ -101,18 +111,24 @@ async function handler(request,env){
     return response({message:'Request received. An administrator must approve your account before you can sign in.'});
   }
   if(path==='/api/auth/login'&&method==='POST'){
-    const body=await json(request),email=credentials(body);await throttle(db,request,'login',email);
+    const body=await json(request),email=credentials(body);await checkLoginFailures(db,request,email);
     const user=await db.prepare('SELECT * FROM sgl_accounts WHERE email=?').bind(email).first();
     const valid=await checkPassword(body.password,user?.password_hash||dummy,env);
-    if(!valid||!user)fail(401,'Email or password is incorrect.');
-    if(user.status!=='approved')fail(403,'Your account is awaiting approval or access has been stopped. Contact your administrator.');
+    if(!valid||!user){await throttle(db,request,'login-failure',email);fail(401,'Email or password is incorrect.');}
+    if(user.status!=='approved'){await throttle(db,request,'login-failure',email);fail(403,'Your account is awaiting approval or access has been stopped. Contact your administrator.');}
+    await checkLoginFailures(db,request,email);
+    const remember=body.remember_me===true || body.remember_me==='true';
+    const duration=remember?REMEMBER_TTL:TTL;
     const session=token(),csrf=token();
     const old=cookies(request);const oldToken=old.__Host_sgl_session||old['__Host-sgl_session']||old.sgl_session||'';
     await db.batch([
       db.prepare('DELETE FROM sgl_sessions WHERE expires<=? OR digest=?').bind(now(),sha(oldToken)),
-      db.prepare('INSERT INTO sgl_sessions SELECT ?,id,?,? FROM sgl_accounts WHERE id=? AND status=\'approved\'').bind(sha(session),csrf,now()+TTL,user.id)
+      // Reset this account after a successful login, but never reset the shared
+      // IP failure counter (a valid account must not erase other attack attempts).
+      db.prepare('DELETE FROM sgl_auth_attempts WHERE key=?').bind(sha(`login-failure:email:${email}`)),
+      db.prepare('INSERT INTO sgl_sessions SELECT ?,id,?,? FROM sgl_accounts WHERE id=? AND status=\'approved\'').bind(sha(session),csrf,now()+duration,user.id)
     ]);
-    return response({user:publicUser(user),csrf},200,{'Set-Cookie':sessionCookie(request,session)});
+    return response({user:publicUser(user),csrf},200,{'Set-Cookie':sessionCookie(request,session,remember?duration:null)});
   }
   if(path==='/api/auth/me'&&method==='GET'){
     const user=await current(db,request,env);return response({user:publicUser(user),csrf:user.csrf});

@@ -6,6 +6,7 @@
     "node": "22.x"
   },
   "scripts": {
+    "dev:local": "node scripts/dev-local.mjs",
     "build": "npm --prefix frontend run build",
     "test": "npm --prefix frontend test && node --test tests/cloud-hosting.test.mjs worker-proof/test/cloud-password.test.mjs",
     "preview": "node scripts/preview.mjs",

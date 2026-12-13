@@ -7,7 +7,7 @@ import { serve } from "../cloud/node-adapter.mjs";
 import { gateway, passwordService } from "../cloud/hosting.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 try {
-  process.loadEnvFile(path.join(root, "cloud/.env"));
+  if(process.env.SGL_LOCAL_PREVIEW!=='true')process.loadEnvFile(path.join(root, "cloud/.env"));
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
 }
@@ -57,3 +57,4 @@ server.listen(port, "127.0.0.1", () =>
     `SGL preview: http://127.0.0.1:${port}. API authentication requires matching Worker/D1 settings in cloud/.env.`,
   ),
 );
+server.on('error',error=>{console.error(error.code==='EADDRINUSE'?`Port ${port} is already in use. Stop the earlier preview first.`:error.message);process.exitCode=1;});

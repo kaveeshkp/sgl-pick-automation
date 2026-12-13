@@ -1,5 +1,18 @@
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import type { Input } from "./io.ts";
+// ExcelJS 4 emits editAs on oneCellAnchor, although OOXML permits it only on
+// twoCellAnchor. Strict readers discard the complete drawing on that attribute.
+export function validDrawingAnchors(input: ArrayBuffer): ArrayBuffer {
+  const files = unzipSync(new Uint8Array(input));
+  let changed = false;
+  for (const [name, data] of Object.entries(files)) {
+    if (!/^xl\/drawings\/drawing\d+\.xml$/.test(name)) continue;
+    const xml = strFromU8(data);
+    const corrected = xml.replace(/(<xdr:oneCellAnchor\b[^>]*?)\seditAs="[^"]*"/g, '$1');
+    if (corrected !== xml) { files[name] = strToU8(corrected); changed = true; }
+  }
+  return changed ? zipSync(files).slice().buffer as ArrayBuffer : input;
+}
 // ExcelJS expects explicit xdr prefixes; openpyxl uses the equivalent default namespace.
 // Normalize names only, retaining media and relationships byte-for-byte.
 export function drawingCompatibility(input: Input): Uint8Array {

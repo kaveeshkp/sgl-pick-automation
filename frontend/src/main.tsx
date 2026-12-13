@@ -5,12 +5,19 @@ import {isoWeekFromDate} from './dateUtils';
 import {requestMetadata} from './requestMetadata';
 import {BrowserExcel} from './browserExcel';
 import './style.css';
-import './amber.css';
-import './glass.css';
-import './violet.css';
+import './graphite.css';
+import './density.css';
+import {SourceFiles} from './SourceFiles';
+import { Stack } from '@phosphor-icons/react/dist/csr/Stack';
+import { Barcode } from '@phosphor-icons/react/dist/csr/Barcode';
+import { CalendarBlank } from '@phosphor-icons/react/dist/csr/CalendarBlank';
+import { UsersThree } from '@phosphor-icons/react/dist/csr/UsersThree';
+import { Database } from '@phosphor-icons/react/dist/csr/Database';
 import {readSaved, writeSaved, saveJobHistory, type JobHistoryEntry} from './jobStorage';
 import {JobHistory} from './JobHistory';
 import {OrderReview} from './OrderReview';
+import {LoadPlan} from './LoadPlan';
+import {AllocationFiles} from './AllocationFiles';
 import {WorkflowNotice, FileStatus} from './WorkflowNotice';
 import {AIFileAssist, type AIStatus, type FileRoles} from './AITrial';
 import {RequestColumns, type ColumnMapping} from './RequestColumns';
@@ -60,6 +67,7 @@ export type ResultRow = {
   outlet?: string;
   route?: string;
   route_seq?: string;
+  route_sequence_source?: string;
   job_id?: string;
   is_variant?: boolean;
   sales_order_no?: string;
@@ -176,6 +184,8 @@ function PickWorkspace({
   useEffect(()=>()=>{browserEngine.current?.dispose();browserEngine.current=null;},[]);
   const [request, setRequest] = useState<File>();
   const [requestColumns,setRequestColumns]=useState<ColumnMapping>();
+  const [routeSequences,setRouteSequences]=useState<Record<string,string>>({});
+  useEffect(()=>setRouteSequences({}),[request,requestColumns]);
   const [alignment,setAlignment]=useState<{blocking:number;requested_units:number;allocated_units:number;other_loads_ignored:number;note:string;issues:{level:string;code:string;message:string;source:string}[]}>();
   const [alignmentError,setAlignmentError]=useState('');
   const [alignmentBusy,setAlignmentBusy]=useState(false);
@@ -309,8 +319,9 @@ function PickWorkspace({
     setError('');
   }
 
-  function replaceOutbound(file: File) {
+  function replaceOutbound(file?: File) {
     setOutboundFile(file);
+    setFeedback('');
     setAllocationFile(undefined);
     setReportComplete(false);
     setOutboundMetadata(undefined);
@@ -322,6 +333,16 @@ function PickWorkspace({
     setError('');
   }
 
+  function chooseAllocation(file?: File) {
+    setAllocationFile(file);
+    setReportComplete(false);
+    setAlignment(undefined);
+    setAlignmentError('');
+    setFeedback('');
+    setError('');
+    if (finalDownload) URL.revokeObjectURL(finalDownload);
+    setFinalDownload('');
+  }
   function chooseInventory(file?:File) {
     setInventory(file);setInventorySavedAt(file?new Date().toISOString():'');resetFilesAndResolutions();
   }
@@ -343,9 +364,9 @@ function PickWorkspace({
     setFeedback(final?'Saved final pick opened.':'Saved HighJump file opened. Add its released allocation report to continue.');
   }
 
-  function buildResolutionObject(nextDecisions: Record<string, ResolutionDecision>, currentHashes?: Result['file_hashes']) {
+  function buildResolutionObject(nextDecisions: Record<string, ResolutionDecision>, currentHashes?: Result['file_hashes'], sequenceEdits=routeSequences) {
     const hashes = currentHashes || result?.file_hashes;
-    return {file_hashes: hashes, decisions: nextDecisions, settings: {stock_category: stockCategory, stock_selection: 'highest_stock', component_mode: 'macro',
+    return {file_hashes: hashes, decisions: nextDecisions, settings: {stock_category: stockCategory, stock_selection: 'highest_stock', route_sequence: 'outlet_order', ...(!customLoad && Object.keys(sequenceEdits).length ? {route_sequence_overrides:sequenceEdits} : {}), component_mode: 'macro',
       ...(requestColumns ? {request_columns:requestColumns} : {}),
       ...(customLoad ? {load_details:{load_id:customLoadId.trim(),outlet:destination.trim(),outlet_sequence:outletSequence}} : {})}};
   }
@@ -401,7 +422,7 @@ function PickWorkspace({
 
 
 
-  async function runValidation(nextDecisions: Record<string, ResolutionDecision>, currentHashes?: Result['file_hashes']) {
+  async function runValidation(nextDecisions: Record<string, ResolutionDecision>, currentHashes?: Result['file_hashes'], sequenceEdits=routeSequences) {
     if (!request || !inventory) return false;
     setBusy(true); setError(''); setFeedback('');
     setProcessingMessage('Reading the request and inventory, expanding AC components and checking stock choices.');
@@ -413,7 +434,7 @@ function PickWorkspace({
         if (isSalesOrder) {
           if (itemMaster) data.append('item_master', itemMaster);
           if (loadDate) data.append('load_date', loadDate);
-          const resolutionObj = buildResolutionObject(nextDecisions, currentHashes);
+          const resolutionObj = buildResolutionObject(nextDecisions, currentHashes, sequenceEdits);
           if (resolutionObj) data.append('resolutions', JSON.stringify(resolutionObj));
         }
         const response = await excelFetch(`/api/validate/${flow}`, {
@@ -423,7 +444,7 @@ function PickWorkspace({
         });
         const body = await response.json();
         if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Check the selected files.');
-        setResult(body);
+        setResult(body);setRouteSequences(sequenceEdits);
         setDecisions(nextDecisions);
       }
       return true;
@@ -587,23 +608,23 @@ function PickWorkspace({
 
   const stepNames = ['Add files', 'Check items', 'HighJump file', 'Add allocation', 'Final pick'];
 
-  return <div className="app-shell">
+  return <div className={`app-shell ${isSalesOrder?'sales-order-workspace':'serial-workspace'}`}>
     <header className="global-header">
-      <div className="global-brand">SGL Operations <span>Order preparation workspace</span></div>
+      <div className="global-brand"><img className="efl-header-logo" src="/efl-logo.png" alt="EFL"/>EFL Operations <span>SGL · Order preparation workspace</span></div>
       <div className="auth-status"><span>{new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Colombo'}).format(new Date())}</span>{accountControls}</div>
     </header>
     <aside className="sidebar">
-    <div className="brand"><strong>SGL<span className="brand-dot">.</span></strong><small>OPERATIONS WORKSPACE</small></div>
+    <div className="brand"><img className="efl-sidebar-logo" src="/efl-logo.png" alt="EFL"/><small>SGL · OPERATIONS WORKSPACE</small></div>
     <p className="nav-caption">PICK PREPARATION</p>
     <nav aria-label="Pick types">
-      <button disabled={busy} className={!administration?.active && flow === 'sales_order' ? 'active' : ''} onClick={() => changeFlow('sales_order')}>Sales Orders</button>
-      <button disabled={busy} className={!administration?.active && flow === 'barcode' ? 'active' : ''} onClick={() => changeFlow('barcode')}>Barcode Pick</button>
-      <button disabled={busy} className={!administration?.active && flow === 'month_end' ? 'active' : ''} onClick={() => changeFlow('month_end')}>Month End Pick</button>
+      <button disabled={busy} className={!administration?.active && flow === 'sales_order' ? 'active' : ''} onClick={() => changeFlow('sales_order')}><Stack size={22} aria-hidden="true"/><span>Sales Orders</span></button>
+      <button disabled={busy} className={!administration?.active && flow === 'barcode' ? 'active' : ''} onClick={() => changeFlow('barcode')}><Barcode size={22} aria-hidden="true"/><span>Barcode Pick</span></button>
+      <button disabled={busy} className={!administration?.active && flow === 'month_end' ? 'active' : ''} onClick={() => changeFlow('month_end')}><CalendarBlank size={22} aria-hidden="true"/><span>Month End Pick</span></button>
     </nav>
-    {administration && <><p className="nav-caption admin-nav-caption">ADMINISTRATION</p><nav aria-label="Administration"><button disabled={busy} className={administration.active?'active':''} aria-current={administration.active?'page':undefined} onClick={administration.open}>User management</button></nav></>}
+    {administration && <><p className="nav-caption admin-nav-caption">ADMINISTRATION</p><nav aria-label="Administration"><button disabled={busy} className={administration.active?'active':''} aria-label="User management" aria-current={administration.active?'page':undefined} onClick={administration.open}><UsersThree size={22} aria-hidden="true"/><span>User management</span></button></nav></>}
     <div className="sidebar-note">
-      <span className="connection-dot"/>{'Browser processing'}
-      <p>Excel files are processed in this browser.</p>
+      <Database size={25} weight="duotone" aria-hidden="true"/><strong>Browser processing</strong>
+      <p>Files stay in your browser.</p>
     </div>
   </aside><main>
     {administration?.active && administration.content}
@@ -612,20 +633,19 @@ function PickWorkspace({
       <div className="eyebrow">YOUR DAILY OPERATIONS, SIMPLIFIED</div>
       <h1>{flowTitles[flow]}</h1>
       <p>{isSalesOrder
-        ? 'Prepare the order. Check the stock. Create a pick your team can use.'
+        ? 'Prepare the order. Check the stock. Create a ready-to-pick file.'
         : 'Prepare, check and export your outbound order.'}</p>
     </section>
-    <div className="job-strip"><span className="job-title">Order job <b>{effectiveJobId || 'New'}</b></span><span className="route-tag">{effectiveRoute || (sourceMetadata.route.values.length>1&&!sourceMetadata.route.needsInput?'Routes from request':'Route not assigned')}</span><span className="load-date-label">Load date <b>{loadDate || 'Not set'}</b></span>{busy && <span className="status-pill">Processing…</span>}</div>
+    <div className="job-strip"><span className="job-title">Order job <b>{effectiveJobId || 'New'}</b></span><span className="route-tag">{effectiveRoute || (sourceMetadata.route.values.length>1&&!sourceMetadata.route.needsInput?'Routes from request':'Route not assigned')}</span><span className="load-date-label">Load date <b>{loadDate ? new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(loadDate+'T00:00:00Z')) : 'Not set'}</b></span>{busy && <span className="status-pill">Processing…</span>}</div>
     <nav className="workflow" aria-label="Order preparation steps">
       {stepNames.slice(0, isSalesOrder ? 5 : 3).map((name, index) => <button type="button" key={name} disabled={busy || ((index === 1 || index === 2) && !result) || (index === 4 && !finalDownload)} className={step === index ? 'current' : ((index === 0 && result) || (index === 1 && canExport) || (index === 3 && finalDownload)) ? 'completed' : ''} aria-current={step === index ? 'step' : undefined} onClick={() => setStep(index)}><span>{String(index + 1).padStart(2, '0')}</span><div className="step-copy"><b>{name}</b><small>{['Request & inventory','Resolve stock choices','Export for upload','Released load report','QR codes & stickers'][index]}</small></div></button>)}
     </nav>
-    {isSalesOrder && <JobHistory owner={userLabel || 'local'} revision={historyRevision} busy={busy} resume={openHistoryJob}/>}
+
     {feedback && <WorkflowNotice title="Saved output" tone="success">{feedback}</WorkflowNotice>}
     {busy && <WorkflowNotice title="Processing your files">{processingMessage} Please keep this page open.</WorkflowNotice>}
     {storageNotice && <p role="status">{storageNotice}</p>}
     <form className="source-form" hidden={step !== 0} key={flow} onSubmit={validate}>
-      <div className="section-heading"><div><div className="eyebrow">STEP 01 · PREPARE</div><h2>Start with your customer request</h2><p>Add the request, use the latest inventory and choose SGL or Online stock.</p></div><span className="file-badge">Excel files · XLSX / XLSM</span></div>
-      {isSalesOrder && <div className="setup-overview" aria-label="Order setup checklist"><div><span>01</span><section><b>Customer request</b><small>{request?'File selected for this order':'Add a new file for each order'}</small></section><em>{request?'Ready':'Required'}</em></div><div><span>02</span><section><b>Inventory report</b><small>{inventory?'Saved report available — check the date':'Latest export from Körber'}</small></section><em>{inventory?'Available':'Required'}</em></div><div><span>03</span><section><b>Item Master</b><small>{itemMaster?'Saved catalogue available':'Add once to identify AC components'}</small></section><em>{itemMaster?'Available':'Setup'}</em></div></div>}
+      <div className="section-heading"><div><div className="eyebrow">STEP 01 · PREPARE</div><h2>Prepare your source files</h2><p>Add the request, use the latest inventory and choose SGL or Online stock.</p></div><span className="file-badge">Excel files · XLSX / XLSM</span></div>
       {isSalesOrder && !browserProcessing && <AIFileAssist status={health.ai} identify={identifyFiles} apply={applyAIFiles}/>}
       <fieldset disabled={busy}>
         {!isSalesOrder && <label>Pick type<select value={flow} onChange={event => changeFlow(event.target.value)}>
@@ -633,60 +653,27 @@ function PickWorkspace({
           <option value="month_end">Month End Pick</option>
           <option value="sales_order">Sales Order Pick</option>
         </select></label>}
-        <div className="files">
-          <label className={`upload-card ${request ? 'has-file' : ''}`}>Customer request<input required={!request} type="file" accept=".xlsx,.xlsm" onInput={event => {setRequest(event.currentTarget.files?.[0]); resetFilesAndResolutions();}}/>
-            <FileStatus file={request}/>
-            <small>{isSalesOrder
-              ? 'Upload the original customer order Excel file.'
-              : 'Original request or prepared request workbook'}</small>
-          </label>
-          <div className={`upload-card inventory-card ${inventory ? 'has-file' : ''}`}><label>{inventory ? 'Replace inventory report' : 'Inventory report'}<input key={inventory ? `${inventory.name}:${inventory.lastModified}` : 'no-inventory'} required={!inventory} type="file" accept=".xlsx,.xlsm" onInput={event => {const file=event.currentTarget.files?.[0];if(file)chooseInventory(file);}}/></label>
-            <FileStatus file={inventory}/>
-            <small>{isSalesOrder
-              ? 'Saved on this browser for your next order. Replace it with the latest Körber report before checking stock.'
-              : 'Serials are matched against Supplier Hu'}</small>
-            {inventory && <><small>File modified: {new Date(inventory.lastModified).toLocaleString()}</small>{inventorySavedAt && <small>Saved here: {new Date(inventorySavedAt).toLocaleString()}</small>}
-              <p className={Date.now()-inventory.lastModified>86400000?'review-warning':'inventory-freshness'}>{Date.now()-inventory.lastModified>86400000?'File modified over 24 hours ago. Check whether a newer Körber export is available.':'File modified within the last 24 hours. Confirm it is the latest Körber export.'}</p>
-              <button type="button" className="text-button" onClick={()=>chooseInventory()}>Remove inventory report</button></>}
-          </div>
-          {isSalesOrder && <>
-            <div className="stock-choice-group" role="group" aria-label="Stock source"><div><h3>Where should stock come from?</h3><p>You can change this for individual items during review.</p></div><div className="stock-choice-options">
-              {[['normal','SGL Location','Normal stock'],['online','ONLINE Location','Online orders']].map(([value,title,description])=><label key={value} className={`stock-choice ${stockCategory===value?'is-selected':''}`}><input type="radio" name="stock-source" value={value} checked={stockCategory===value} onChange={()=>{setStockCategory(value);resetFilesAndResolutions();}}/><span><strong>{title}</strong><small>{description}</small></span></label>)}
-            </div><details className="other-category"><summary>Need another stock category?</summary><button type="button" className="btn-secondary" onClick={()=>{setStockCategory('other');resetFilesAndResolutions();}}>{stockCategory==='other'?'Other category selected':'Choose from all inventory stock'}</button></details></div>
-            <details className="catalogue-setup" open={!itemMaster}><summary>Item Master <span>{itemMaster ? 'Saved on this browser' : 'One-time setup required'}</span></summary>
-              {itemMaster && <FileStatus file={itemMaster}/>}
-              <p>Used to add AC components automatically. Parent quantities are copied to matching components.</p>
-              <label>{itemMaster ? 'Replace Item Master' : 'Add Item Master'}<input required={!itemMaster} type="file" accept=".xlsx,.xlsm" onInput={event => {setItemMaster(event.currentTarget.files?.[0]); resetFilesAndResolutions();}}/></label>
-              <small>You only need to replace this when the item catalogue changes.</small>
-            </details>
-            <label>Load date<input type="date" value={loadDate} onInput={event => {setLoadDate(event.currentTarget.value); resetFilesAndResolutions();}}/>
-              <small>Used when creating new Load IDs. Existing Load IDs are kept.</small>
-            </label>
-            <details className="catalogue-setup"><summary>Special customer order / custom Load ID</summary>
-              <label className="checkbox-label"><input type="checkbox" checked={customLoad} onChange={e=>{setCustomLoad(e.target.checked);resetFilesAndResolutions();}}/>Use one Load ID for every item in this request</label>
-              {customLoad && <><label>Load ID<input required value={customLoadId} placeholder="e.g. SGL-261204-4" onChange={e=>{setCustomLoadId(e.target.value);resetFilesAndResolutions();}}/></label>
-              <label>Destination / outlet<input required value={destination} placeholder="Outlet code, or NO-OUTLET" onChange={e=>{setDestination(e.target.value);resetFilesAndResolutions();}}/></label>
-              <label>Sticker outlet sequence<input required type="number" min="1" step="1" value={outletSequence} placeholder="e.g. 1" onChange={e=>{setOutletSequence(e.target.value);resetFilesAndResolutions();}}/></label>
-              <small>This applies to the entire request. Sales Order No and Picked Location remain available in item details.</small></>}
-            </details>
-          </>}
-        </div>
+        <SourceFiles salesOrder={isSalesOrder} request={request} inventory={inventory} master={itemMaster} inventorySavedAt={inventorySavedAt}
+          stockCategory={stockCategory} loadDate={loadDate} customLoad={customLoad} customLoadId={customLoadId} destination={destination} outletSequence={outletSequence}
+          onRequest={file=>{setRequest(file);resetFilesAndResolutions();}} onInventory={chooseInventory}
+          onMaster={file=>{setItemMaster(file);resetFilesAndResolutions();}}
+          onStock={value=>{setStockCategory(value);resetFilesAndResolutions();}} onDate={value=>{setLoadDate(value);resetFilesAndResolutions();}}
+          onCustom={value=>{setCustomLoad(value);resetFilesAndResolutions();}} onLoadId={value=>{setCustomLoadId(value);resetFilesAndResolutions();}}
+          onDestination={value=>{setDestination(value);resetFilesAndResolutions();}} onSequence={value=>{setOutletSequence(value);resetFilesAndResolutions();}}/>
         {isSalesOrder && request && <><RequestColumns file={request} available={!!health.ai?.available} storageKey={`sgl-column-mappings:${userLabel || 'local'}`} preview={previewRequestColumns} suggest={suggestRequestColumns} apply={mapping=>{setRequestColumns(mapping);resetFilesAndResolutions();}}/>
         {requestColumns && <p className="automatic-note">Custom mapping active: {requestColumns.sheet}, header row {requestColumns.header_row}. <button className="text-button" type="button" onClick={()=>{setRequestColumns(undefined);resetFilesAndResolutions();}}>Use standard format instead</button></p>}</>}
-        <div className="action-bar"><span>{!request || !inventory ? 'Add the customer request and inventory to continue' : isSalesOrder && !itemMaster ? 'Add your Item Master to complete setup' : 'Files ready. Next, check the order items.'}</span><button disabled={!request || !inventory || (isSalesOrder && !itemMaster)}>{busy ? 'Checking files…' : 'Check order'}</button></div>
+        <div className="action-bar"><span>{!request || !inventory ? 'Add the customer request and inventory to continue' : isSalesOrder && !itemMaster ? 'Add your Item Master to complete setup' : `${isSalesOrder?3:2} files ready for checking`}</span><button disabled={!request || !inventory || (isSalesOrder && !itemMaster)}>{busy ? 'Checking files…' : 'Check order'}</button></div>
       </fieldset>
     </form>
-    {isSalesOrder && <section hidden={step !== 3}>
+    {isSalesOrder && <JobHistory owner={userLabel || 'local'} revision={historyRevision} busy={busy} resume={openHistoryJob}/>}
+    {isSalesOrder && <section className="allocation-stage" hidden={step !== 3}>
       <div className="eyebrow">STEP 04</div>
       <h2>Add the allocation report</h2>
       <p>Upload the report downloaded after the load was released in Körber. Keep the original columns.</p>
-      <form onSubmit={exportFinalPick}><fieldset disabled={busy}>
-        {outboundFile && <div className="catalogue-setup"><h3>Retained outbound file</h3><FileStatus file={outboundFile}/><p>This file stays available on this browser until you replace it. Add the allocation report for this saved order below.</p><button type="button" className="btn-secondary" onClick={()=>triggerBrowserDownload(URL.createObjectURL(outboundFile),outboundFile.name,true)}>Download retained outbound</button></div>}
-        <details open={!outboundFile}><summary>{outboundFile ? 'Replace outbound file' : 'Upload a saved outbound file'}</summary><label>Saved outbound Excel<input required={!outboundFile} type="file" accept=".xlsx" onChange={e => {const file=e.currentTarget.files?.[0];if(file)replaceOutbound(file);e.currentTarget.value='';}}/></label><small>{outboundFile?'The retained file is kept if you cancel. Choosing a replacement clears the previous allocation and final pick.':'Upload the HighJump outbound file to resume an existing order.'}</small></details>
-        <label className={`upload-card ${allocationFile?'has-file':''}`}>Allocation report<input required={!allocationFile} type="file" accept=".xlsx" onInput={e => {setAllocationFile(e.currentTarget.files?.[0]); setReportComplete(false);}}/><FileStatus file={allocationFile}/><small>No manual column cleanup needed.</small></label>
-        <details className="optional-settings"><summary>Optional sticker settings</summary><label>Fallback route code<input value={routeCode} placeholder="e.g. KAND" onChange={e => setRouteCode(e.target.value)}/><small>Only used if the saved order has no route.</small></label></details>
+      <form className="allocation-form" onSubmit={exportFinalPick}><fieldset disabled={busy}>
+        <AllocationFiles outbound={outboundFile} allocation={allocationFile} onOutbound={replaceOutbound} onAllocation={chooseAllocation} download={()=>{if(outboundFile)triggerBrowserDownload(URL.createObjectURL(outboundFile),outboundFile.name,true);}}/>
         {outboundFile && !outboundMetadata && <p role="status">Checking the saved order details…</p>}
-        {outboundMetadata && <div className="catalogue-setup"><h3>Saved order details</h3>
+        {outboundMetadata && <div className="allocation-block"><div className="allocation-block-heading"><span className="allocation-step-number">03</span><div><h3>Confirm order details</h3><p>Read from the outbound workbook. Correct only what needs changing.</p></div></div>
           <p>Workbook Job ID: <b>{outboundMetadata.job_ids.join(', ') || 'Missing'}</b> · Arrival date: <b>{outboundMetadata.arrival_dates.join(', ') || 'Missing'}</b></p>
           {outboundMetadata.warnings.map(w=><p className="review-warning" key={w}>{w}</p>)}
           {!outboundMetadata.needs_job_id && <p>Job ID is taken from the workbook. The filename is not used.</p>}
@@ -695,17 +682,18 @@ function PickWorkspace({
           {outboundMetadata.needs_outlet_sequence && <label>Sticker outlet sequence<input required type="number" min="1" step="1" value={stickerSequence} onChange={e=>{setStickerSequence(e.target.value);setMetadataConfirmed(false);}}/><small>Required for NO-OUTLET orders. Do not use the Load ID suffix unless that is the correct outlet sequence.</small></label>}</div>
           <label className="checkbox-label"><input required type="checkbox" checked={metadataConfirmed} onChange={e=>setMetadataConfirmed(e.target.checked)}/>{outboundMetadata.needs_job_id?'I confirm the corrected Job ID and dates':'I confirm the dates, including any corrections above'}</label>
         </div>}
+        <details className="optional-settings"><summary>Optional sticker settings</summary><label>Fallback route code<input value={routeCode} placeholder="e.g. KAND" onChange={e => setRouteCode(e.target.value)}/><small>Only used if the saved order has no route.</small></label></details>
         {alignmentBusy && <p role="status">Comparing allocation with the saved order…</p>}
         {alignmentError && <p role="alert" className="review-warning">{alignmentError}</p>}
-        {alignment && <div className="catalogue-setup"><h3>Files check {alignment.blocking ? `· ${alignment.blocking} issues to fix` : '· ready to review'}</h3>
+        {alignment && <div className="allocation-block"><div className="allocation-block-heading"><span className="allocation-step-number">04</span><h3>Allocation check {alignment.blocking ? `· ${alignment.blocking} issues to fix` : '· ready to review'}</h3></div>
           <p><b>{alignment.requested_units}</b> ordered units · <b>{alignment.allocated_units}</b> allocated units</p>
           {alignment.other_loads_ignored>0 && <p>{alignment.other_loads_ignored} other loads in the report are ignored.</p>}
           {!alignment.issues.some(i=>i.code!=='metadata') && <p>Item quantities match. No allocation differences found.</p>}
           {alignment.issues.filter(i=>i.code!=='metadata').map((issue,index)=><p className="review-warning" key={index}><b>{issue.level==='blocking'?'Fix required':'Review'}:</b> {issue.message}<br/><small>{issue.source}</small></p>)}
           <small>{alignment.note}</small></div>}
-        <label className="checkbox-label"><input type="checkbox" required checked={reportComplete} onChange={e => setReportComplete(e.target.checked)}/>This allocation report is complete for the released job</label>
+        <div className="allocation-finish"><label className="checkbox-label"><input type="checkbox" required disabled={!allocationFile || !alignment || alignmentBusy} checked={reportComplete} onChange={e => setReportComplete(e.target.checked)}/>This allocation report is complete for the released job</label>
         <p className="automatic-note">Summary, QR codes and stickers are created together. Sticker numbering restarts for each load.</p>
-        <button disabled={!outboundFile || !allocationFile || !reportComplete || !outboundMetadata || !metadataConfirmed || !alignment || alignment.blocking>0 || alignmentBusy || (outboundMetadata.needs_outlet_sequence && !stickerSequence)}>{busy?'Creating final pick…':'Create final pick'}</button>
+        <button disabled={!outboundFile || !allocationFile || !reportComplete || !outboundMetadata || !metadataConfirmed || !alignment || alignment.blocking>0 || alignmentBusy || (outboundMetadata.needs_outlet_sequence && !stickerSequence)}>{busy?'Creating final pick…':'Create final pick'}</button></div>
       </fieldset></form>
     </section>}
     {step === 4 && finalDownload && <section className="final-panel"><div className="eyebrow">STEP 05 · COMPLETE</div><h2>Your final pick is ready</h2><p>Your workbook includes the reconciled allocation, Summary with QR codes and route stickers.</p><div className="deliverables"><div><b>Summary</b><p>Order and allocated quantities, with actual pick locations.</p></div><div><b>QR codes</b><p>Item and Load ID codes, ready to scan.</p></div><div><b>Route stickers</b><p>One sticker for every allocated unit.</p></div></div><button type="button" onClick={() => triggerBrowserDownload(finalDownload, 'SGL_final_pick.xlsx')}>Download final pick Excel</button></section>}
@@ -720,6 +708,7 @@ function PickWorkspace({
         {isSalesOrder && <p><b>{result.backordered || 0}</b> stock shortages</p>}
         <p><b>{isSalesOrder ? (result.unresolved ?? (result.request_rows - result.ready)) : (result.request_rows - result.ready)}</b> {isSalesOrder ? `need review · ${result.excluded || 0} excluded` : 'Need review'}</p>
       </div>
+      {isSalesOrder && step===1 && <LoadPlan rows={result.rows} busy={busy} overrides={routeSequences} apply={next=>runValidation({},undefined,next)}/>}
       {isSalesOrder && step===1 && <OrderReview aiAvailable={health.ai?.stock_suggestions_available} askAI={askAIStock} rows={result.rows} busy={busy} category={stockCategory} select={applySelectTuple} restore={clearRowDecision} exclude={async (key,reason)=>{await runValidation({...decisions,[key]:{action:'exclude',reason,stock_category:decisions[key]?.stock_category}},result.file_hashes);}} changeCategory={(key,category)=>runValidation({...decisions,[key]:{action:'',stock_category:category}},result.file_hashes)}/>}
       <div className={`legacy-review ${isSalesOrder?'sales-order-legacy':''}`}>
       <div className="source-summary">
