@@ -77,7 +77,7 @@ function attributes(row: Data, attrs: string[]) {
   attrs.forEach((value, i) => (row[`GEN_ATTRIBUTE_VALUE${i + 1}`] = value));
   return row;
 }
-function build(flow: string, masters: Map<string, Data>, details: Data[]) {
+function build(flow: string, masters: Map<string, Data>, details: Data[], excluded: Data[] = []) {
   const wb = new ExcelJS.Workbook(),
     schema = (schemas as Record<string, Record<string, string[]>>)[flow];
   for (const [name, data] of [
@@ -90,6 +90,12 @@ function build(flow: string, masters: Map<string, Data>, details: Data[]) {
     for (const row of data) sheet.addRow(headers.map((h) => row[h] ?? null));
     style(sheet);
   }
+  if (excluded.length) {
+    const sheet = wb.addWorksheet("Excluded Rows");
+    sheet.addRow(["Sheet", "Source Row", "Serial", "Item", "Load ID", "Reason"]);
+    for (const r of excluded) sheet.addRow([r.sheet,r.row,r.serial,r.item,r.load_id,r.resolution.reason]);
+    style(sheet);
+  }
   return bytes(wb);
 }
 export async function outbound(
@@ -100,7 +106,8 @@ export async function outbound(
   options: Data,
 ) {
   const masters = new Map<string, Data>(),
-    details: Data[] = [];
+    details: Data[] = [],
+    excluded: Data[] = [];
   if (!text(options.pick_label)) fail("Pick label is required");
   if (flow === "sales_order") {
     const result = await validateSales(request, inventory, itemMaster, options);
@@ -158,7 +165,8 @@ export async function outbound(
       fail("No valid included Sales Order rows remain for export");
   } else {
     const result = matchSerials(request, inventory, flow, options);
-    if (!result.request_rows || result.matched !== result.request_rows)
+    const monthEnd = flow === "month_end" && options.month_end_workflow === "true";
+    if (!result.request_rows || (monthEnd ? result.unresolved > 0 || !result.included_ready : result.matched !== result.request_rows))
       fail("Resolve all serial and item matching issues before exporting");
     const records = serialRequests(request, flow, options),
       used = new Set<string>(),
@@ -169,6 +177,7 @@ export async function outbound(
         load = text(v["approved no"]),
         job = text(v["job id"]),
         candidate = row.candidates[0];
+      if (monthEnd && row.status === "excluded") {excluded.push(row); continue;}
       if (!load || !job)
         fail(`Load ID and Job ID required at row ${records[i].row}`);
       if (!decimal(v["req qty"]).eq(1))
@@ -197,7 +206,7 @@ export async function outbound(
           load,
           job,
           text(v.route) || "NO-ROUTE",
-          text(v["req location"]) || "NO-OUTLET",
+          monthEnd ? "NO-OUTLET" : text(v["req location"]) || "NO-OUTLET",
           options,
           "Sample Orders",
         ),
@@ -221,7 +230,7 @@ export async function outbound(
       );
     }
   }
-  return build(flow, masters, details);
+  return build(flow, masters, details, excluded);
 }
 export async function reviewReport(
   request: Input,

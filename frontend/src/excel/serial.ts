@@ -1,14 +1,23 @@
 import { table, text, decimal, ATTRIBUTES, fail } from "./io.ts";
 import type { Input, Data, RecordRow } from "./io.ts";
 export function serialRequests(request: Input, flow: string, options: Data = {}): RecordRow[] {
-  return table(request, ["serial", "item code"], {serial1: "serial", ...(flow === "barcode" ? {qty: "req qty", "item qty": "req qty"} : {})}).map(r => ({...r, values: {
+  const monthEnd = flow === "month_end" && options.month_end_workflow === "true";
+  return table(request, ["serial", "item code"], {serial1: "serial", ...(flow === "barcode" || monthEnd ? {qty: "req qty", "item qty": "req qty"} : {}), ...(monthEnd ? {"de location": "req location", "route seq": "route sq"} : {})}).map(r => ({...r, values: {
     ...r.values,
     ...(flow === "barcode" ? {
       "approved no": text(options.barcode_load_id) || r.values["approved no"],
       "job id": text(options.barcode_job_id) || r.values["job id"],
     } : {}),
+    ...(monthEnd ? {
+      "job id": text(options.month_end_job_id) || r.values["job id"],
+      "approved no": text(r.values["approved no"]) ||
+        (text(r.values["req location"]) && /^[1-9]\d*$/.test(text(r.values["route sq"])) && options.load_date
+          ? `${text(r.values["req location"]).toUpperCase().slice(0,4)}-${options.load_date.slice(2).replaceAll("-", "")}-${text(r.values["route sq"])}` : ""),
+      route: text(options.month_end_route) || r.values.route,
+    } : {}),
   }}));
 }
+export const serialRowKey = (r: RecordRow) => JSON.stringify([r.sheet,r.row,text(r.values.serial),text(r.values["item code"])]);
 export function matchSerials(
   request: Input,
   inventoryInput: Input,
@@ -16,6 +25,15 @@ export function matchSerials(
   options: Data = {},
 ): Data {
   if (!["barcode", "month_end"].includes(flow)) fail("Unsupported pick type");
+  const monthEnd = flow === "month_end" && options.month_end_workflow === "true";
+  let exclusions: Data = {};
+  if (monthEnd && options.serial_exclusions) {
+    try { exclusions = typeof options.serial_exclusions === "string" ? JSON.parse(options.serial_exclusions) : options.serial_exclusions; }
+    catch { fail("Invalid serial exclusions"); }
+    if (!exclusions || typeof exclusions !== "object" || Array.isArray(exclusions)) fail("Invalid serial exclusions");
+    for (const reason of Object.values(exclusions))
+      if (typeof reason !== "string" || !reason.trim() || reason.length > 1000) fail("Every excluded row needs a reason (1–1000 characters)");
+  }
   const requests = serialRequests(request, flow, options),
     inventory = table(
       inventoryInput,
@@ -42,6 +60,7 @@ export function matchSerials(
     }
   }
   for (const r of requests) {
+    if (monthEnd && exclusions[serialRowKey(r)]) continue;
     const s = text(r.values.serial);
     counts.set(s, (counts.get(s) || 0) + 1);
   }
@@ -51,7 +70,7 @@ export function matchSerials(
       exactMatches = exact.get(serial) || [],
       numericMatches = digits(serial) ? numeric.get(normalized(serial)) || [] : [],
       matches = exactMatches.length ? exactMatches :
-        flow === "barcode" && options.confirm_leading_zeros === "true" && numericMatches.length === 1 &&
+        (flow === "barcode" || monthEnd) && options.confirm_leading_zeros === "true" && numericMatches.length === 1 &&
         text(numericMatches[0].values["display item number"]) === text(v["item code"]) ? numericMatches : [],
       issues: string[] = [];
     let status = "matched",
@@ -93,13 +112,15 @@ export function matchSerials(
     }
     if (!text(v["approved no"]) || !text(v["job id"]))
       issues.push("Prepared request needs Approved No and Job Id for export");
+    const reason = exclusions[serialRowKey(r)];
     return {
       sheet: r.sheet,
       row: r.row,
       serial,
-      ...(flow === "barcode" && options.confirm_leading_zeros === "true" ? {matched_serial: matches.length === 1 ? text(matches[0].values["supplier hu"]) : ""} : {}),
+      ...((flow === "barcode" || monthEnd) && options.confirm_leading_zeros === "true" ? {matched_serial: matches.length === 1 ? text(matches[0].values["supplier hu"]) : ""} : {}),
       item: text(v["item code"]),
-      status,
+      status: reason ? "excluded" : status,
+      ...(monthEnd ? {row_key: serialRowKey(r), load_id: text(v["approved no"]), outlet: text(v["req location"]), route: text(v.route), job_id: text(v["job id"]), qty: text(v["req qty"]), base_status: status, resolution: reason ? {action: "exclude", reason} : null} : {}),
       suggestions,
       issues,
       candidates: matches.map((m) => ({
@@ -113,6 +134,18 @@ export function matchSerials(
       })),
     };
   });
+  if (monthEnd && Object.keys(exclusions).some(key => !result.some(r => r.row_key === key))) fail("Exclusion does not belong to this request; review the current files again");
+  if (monthEnd) {
+    const selected = new Map<string, number>();
+    for (const r of result) {
+      if (r.status !== "matched") continue;
+      const key = r.matched_serial || r.serial;
+      selected.set(key, (selected.get(key) || 0) + 1);
+    }
+    for (const r of result)
+      if (r.status === "matched" && (selected.get(r.matched_serial || r.serial) || 0) > 1 && !r.issues.length)
+        r.issues.push("More than one request row resolves to the same inventory serial");
+  }
   return {
     flow,
     request_rows: result.length,
@@ -126,5 +159,6 @@ export function matchSerials(
       ),
     ].sort(),
     rows: result,
+    ...(monthEnd ? {excluded: result.filter(r => r.status === "excluded").length, unresolved: result.filter(r => r.status !== "excluded" && (r.status !== "matched" || r.issues.length)).length, included_ready: result.filter(r => r.status === "matched" && !r.issues.length).length} : {}),
   };
 }

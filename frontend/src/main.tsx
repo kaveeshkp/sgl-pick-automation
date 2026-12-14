@@ -244,7 +244,8 @@ function PickWorkspace({
   }, [savedReady, outboundFile, itemMaster, inventory, inventorySavedAt, jobId, route, flow]);
 
   const isSalesOrder = flow === 'sales_order';
-  const hasFinalPick = isSalesOrder || flow === 'barcode';
+  const isMonthEnd = flow === 'month_end';
+  const hasFinalPick = isSalesOrder || flow === 'barcode' || isMonthEnd;
   const [confirmLeadingZeros, setConfirmLeadingZeros] = useState(false);
   const browserProcessing=true;
   const sourceMetadata=requestMetadata(result?.rows || []);
@@ -254,13 +255,13 @@ function PickWorkspace({
   useEffect(()=>{
     let active=true;setAlignment(undefined);setAlignmentError('');setAlignmentBusy(false);
     if(outboundFile && allocationFile){
-      setAlignmentBusy(true);const data=new FormData();data.append('outbound',outboundFile);data.append('allocation',allocationFile);
+      setAlignmentBusy(true);const data=new FormData();data.append('outbound',outboundFile);data.append('allocation',allocationFile);data.append('pick_flow',flow);
       buildAuthHeaders().then(headers=>excelFetch('/api/allocation-review',{method:'POST',headers,body:data})).then(async response=>{
         const body=await response.json();if(!response.ok)throw new Error(typeof body.detail==='string'?body.detail:'Cannot compare the allocation report.');if(active)setAlignment(body);
       }).catch(e=>{if(active)setAlignmentError(e.message || String(e));}).finally(()=>{if(active)setAlignmentBusy(false);});
     }
     return ()=>{active=false;};
-  },[outboundFile,allocationFile,browserProcessing]);
+  },[outboundFile,allocationFile,browserProcessing,flow]);
 
   useEffect(()=>{
     let active=true;
@@ -415,7 +416,7 @@ function PickWorkspace({
       const finalFile = new File([await response.blob()], 'SGL_final_pick.xlsx');
       const url = URL.createObjectURL(finalFile);
       setFinalDownload(url); setStep(4);
-      setFeedback(isSalesOrder ? 'Final workbook created. Summary, QR codes and stickers are ready to download.' : 'Barcode final workbook created. Summary and QR codes are ready to download.');
+      setFeedback(isSalesOrder ? 'Final workbook created. Summary, QR codes and stickers are ready to download.' : 'Final workbook created. Summary and QR codes are ready to download.');
       triggerBrowserDownload(url, 'SGL_final_pick.xlsx');
       if (isSalesOrder) await rememberOutput(outboundFile, finalFile);
     } catch (err) {setError(err instanceof Error ? err.message : String(err));}
@@ -427,13 +428,14 @@ function PickWorkspace({
   async function runValidation(nextDecisions: Record<string, ResolutionDecision>, currentHashes?: Result['file_hashes'], sequenceEdits=routeSequences) {
     if (!request || !inventory) return false;
     setBusy(true); setError(''); setFeedback('');
-    setProcessingMessage('Reading the request and inventory, expanding AC components and checking stock choices.');
+    setProcessingMessage(isSalesOrder ? 'Reading the request and inventory, expanding AC components and checking stock choices.' : 'Reading request serials and checking matching inventory, pallets and quantities.');
     try {
       {
         const data = new FormData();
         data.append('request', request);
         data.append('inventory', inventory);
         if (flow === 'barcode') {data.append('barcode_load_id', customLoadId.trim());data.append('barcode_job_id', jobId.trim());data.append('confirm_leading_zeros', String(confirmLeadingZeros));}
+        if (isMonthEnd) {data.append('month_end_workflow','true');data.append('month_end_job_id',jobId.trim());data.append('month_end_route',route.trim());data.append('load_date',loadDate);data.append('confirm_leading_zeros',String(confirmLeadingZeros));data.append('serial_exclusions',JSON.stringify(Object.fromEntries(Object.entries(nextDecisions).filter(([,v])=>v.action==='exclude').map(([k,v])=>[k,v.reason]))));}
         if (isSalesOrder) {
           if (itemMaster) data.append('item_master', itemMaster);
           if (loadDate) data.append('load_date', loadDate);
@@ -511,6 +513,7 @@ function PickWorkspace({
         data.append('request', request);
         data.append('inventory', inventory);
         if (flow === 'barcode') {data.append('barcode_load_id', customLoadId.trim());data.append('barcode_job_id', jobId.trim());data.append('confirm_leading_zeros', String(confirmLeadingZeros));}
+        if (isMonthEnd) {data.append('month_end_workflow','true');data.append('month_end_job_id',jobId.trim());data.append('month_end_route',route.trim());data.append('load_date',loadDate);data.append('confirm_leading_zeros',String(confirmLeadingZeros));data.append('serial_exclusions',JSON.stringify(Object.fromEntries(Object.entries(decisions).filter(([,v])=>v.action==='exclude').map(([k,v])=>[k,v.reason]))));}
         if (isSalesOrder) {
           if (itemMaster) data.append('item_master', itemMaster);
           if (loadDate) data.append('load_date', loadDate);
@@ -595,6 +598,8 @@ function PickWorkspace({
     setFinalDownload(''); setAllocationFile(undefined); setReportComplete(false);
     administration?.close();
     setFlow(next);
+    setPickLabel(next === 'month_end' ? 'MONTH END' : 'ROUTE PICK');
+    setConfirmLeadingZeros(false);setCustomLoadId('');setJobId('');setRoute('');
     setRequest(undefined);
     setInventory(undefined);
     setItemMaster(undefined);
@@ -605,7 +610,7 @@ function PickWorkspace({
   }
 
   const canExport = result
-    ? (isSalesOrder
+    ? (isSalesOrder || isMonthEnd
       ? (result.unresolved === 0 && (result.included_ready || 0) > 0)
       : (result.ready === result.request_rows && result.request_rows > 0))
     : false;
@@ -664,6 +669,12 @@ function PickWorkspace({
           onStock={value=>{setStockCategory(value);resetFilesAndResolutions();}} onDate={value=>{setLoadDate(value);resetFilesAndResolutions();}}
           onCustom={value=>{setCustomLoad(value);resetFilesAndResolutions();}} onLoadId={value=>{setCustomLoadId(value);resetFilesAndResolutions();}}
           onDestination={value=>{setDestination(value);resetFilesAndResolutions();}} onSequence={value=>{setOutletSequence(value);resetFilesAndResolutions();}}/>
+        {isMonthEnd && <div className="files">
+          <label>Load date<input type="date" value={loadDate} onChange={e=>{setLoadDate(e.target.value);resetFilesAndResolutions();}}/><small>For raw requests: first four location letters + YYMMDD + supplied route sequence. Prepared Load IDs are kept.</small></label>
+          <label>Job ID<input value={jobId} onChange={e=>{setJobId(e.target.value);resetFilesAndResolutions();}} placeholder="Required if missing from request"/></label>
+          <label>Route<input value={route} onChange={e=>{setRoute(e.target.value);resetFilesAndResolutions();}} placeholder="Keep request route, or enter a correction"/></label>
+          <label className="checkbox-label"><input type="checkbox" checked={confirmLeadingZeros} onChange={e=>{setConfirmLeadingZeros(e.target.checked);resetFilesAndResolutions();}}/>Allow a unique leading-zero serial difference for the same item</label>
+        </div>}
         {flow === 'barcode' && <div className="files">
           <label>Load ID (if missing from request)<input value={customLoadId} onChange={e=>{setCustomLoadId(e.target.value);resetFilesAndResolutions();}} placeholder="e.g. SGL-261114-2"/></label>
           <label>Job ID (if missing from request)<input value={jobId} onChange={e=>{setJobId(e.target.value);resetFilesAndResolutions();}}/></label>
@@ -701,7 +712,7 @@ function PickWorkspace({
           {alignment.issues.filter(i=>i.code!=='metadata').map((issue,index)=><p className="review-warning" key={index}><b>{issue.level==='blocking'?'Fix required':'Review'}:</b> {issue.message}<br/><small>{issue.source}</small></p>)}
           <small>{alignment.note}</small></div>}
         <div className="allocation-finish"><label className="checkbox-label"><input type="checkbox" required disabled={!allocationFile || !alignment || alignmentBusy} checked={reportComplete} onChange={e => setReportComplete(e.target.checked)}/>This allocation report is complete for the released job</label>
-        <p className="automatic-note">{isSalesOrder ? 'Summary, QR codes and stickers are created together. Sticker numbering restarts for each load.' : 'Barcode picks include Summary and QR codes.'}</p>
+        <p className="automatic-note">{isSalesOrder ? 'Summary, QR codes and stickers are created together. Sticker numbering restarts for each load.' : 'Serial picks include Summary and QR codes.'}</p>
         <button disabled={!outboundFile || !allocationFile || !reportComplete || !outboundMetadata || !metadataConfirmed || !alignment || alignment.blocking>0 || alignmentBusy || (isSalesOrder && outboundMetadata.needs_outlet_sequence && !stickerSequence)}>{busy?'Creating final pick…':'Create final pick'}</button></div>
       </fieldset></form>
     </section>}
@@ -709,13 +720,13 @@ function PickWorkspace({
     {error && <p role="alert" className="error">{error}</p>}
     {result && <section hidden={step !== 1 && step !== 2} className={step === 2 ? 'export-stage' : 'review-stage'} aria-live="polite">
       {step===2 && <WorkflowNotice title="Ready to prepare the upload">This creates an Excel file. HighJump upload and Körber load release are completed separately in those systems.</WorkflowNotice>}
-      {step === 1 && <div className="section-heading"><div><h2>{result.unresolved ? `${result.unresolved} items need your attention` : 'Your order is ready'}</h2><p>{result.unresolved ? 'Choose stock for the highlighted items, or leave an exclusion reason.' : 'Stock selections are ready. Change a selection below or continue to create the HighJump file.'}</p></div><button type="button" disabled={!canExport || busy} onClick={() => setStep(2)}>Continue to HighJump file</button></div>}
+      {step === 1 && <div className="section-heading"><div><h2>{result.unresolved ? `${result.unresolved} items need your attention` : 'Your order is ready'}</h2><p>{result.unresolved ? isSalesOrder ? 'Choose stock for the highlighted items, or leave an exclusion reason.' : 'Resolve serial and item issues, or enter an explicit exclusion reason.' : isSalesOrder ? 'Stock selections are ready. Change a selection below or continue to create the HighJump file.' : 'Serial checks passed. Continue to create the HighJump file.'}</p></div><button type="button" disabled={!canExport || busy} onClick={() => setStep(2)}>Continue to HighJump file</button></div>}
       {isSalesOrder && step===1 && result.rows.some(row=>row.auto_selected) && <WorkflowNotice title="Stock selected automatically">{result.rows.filter(row=>row.auto_selected).length} items use the highest available stock in their selected category. You can change any selection below.</WorkflowNotice>}
       <div className="totals">
         <p><b>{result.request_rows}</b> {isSalesOrder ? 'order lines' : 'Request rows'}</p>
         <p><b>{isSalesOrder ? (result.included_ready ?? result.matched) : result.ready}</b> {isSalesOrder ? 'ready' : 'Passed row checks'}</p>
         {isSalesOrder && <p><b>{result.backordered || 0}</b> stock shortages</p>}
-        <p><b>{isSalesOrder ? (result.unresolved ?? (result.request_rows - result.ready)) : (result.request_rows - result.ready)}</b> {isSalesOrder ? `need review · ${result.excluded || 0} excluded` : 'Need review'}</p>
+        <p><b>{isSalesOrder || isMonthEnd ? (result.unresolved ?? (result.request_rows - result.ready)) : (result.request_rows - result.ready)}</b> {isSalesOrder ? `need review · ${result.excluded || 0} excluded` : 'Need review'}</p>
       </div>
       {isSalesOrder && step===1 && <LoadPlan rows={result.rows} busy={busy} overrides={routeSequences} apply={next=>runValidation({},undefined,next)}/>}
       {isSalesOrder && step===1 && <OrderReview aiAvailable={health.ai?.stock_suggestions_available} askAI={askAIStock} rows={result.rows} busy={busy} category={stockCategory} select={applySelectTuple} restore={clearRowDecision} exclude={async (key,reason)=>{await runValidation({...decisions,[key]:{action:'exclude',reason,stock_category:decisions[key]?.stock_category}},result.file_hashes);}} changeCategory={(key,category)=>runValidation({...decisions,[key]:{action:'',stock_category:category}},result.file_hashes)}/>}
@@ -764,6 +775,7 @@ function PickWorkspace({
             <td>
               {!isSalesOrder && <>
                 {row.candidates.map(candidate => <div key={candidate.row}>{candidate.pallet} · row {candidate.row}</div>)}
+                {isMonthEnd && <><p>Load ID: <b>{row.load_id || 'Missing'}</b> � {row.outlet} � Job {row.job_id || 'Missing'}</p><label>Exclusion reason<input maxLength={1000} value={draftReasons[rowKey] || ''} onChange={e=>setDraftReasons({...draftReasons,[rowKey]:e.target.value})}/></label><button type="button" disabled={busy || !draftReasons[rowKey]?.trim()} onClick={()=>applyExcludeRow(rowKey)}>Exclude row</button></>}
                 {row.suggestions.map(suggestion => <div key={suggestion.row}>Leading-zero difference: {suggestion.serial} · {suggestion.item} · row {suggestion.row}</div>)}
               </>}
               {isSalesOrder && <>
@@ -816,7 +828,7 @@ function PickWorkspace({
         {!activeRows.length && <tr><td colSpan={5}>No active rows match these filters.</td></tr>}
       </tbody></table></div>
 
-      {isSalesOrder && excludedRows.length > 0 && <div className="excluded-section">
+      {(isSalesOrder || isMonthEnd) && excludedRows.length > 0 && <div className="excluded-section">
         <h3>Excluded Request Rows ({excludedRows.length})</h3>
         <div className="table"><table><thead><tr>
           <th>Source (Workbook · Sheet · Row)</th>
@@ -881,7 +893,7 @@ function PickWorkspace({
         <h2>{isSalesOrder ? 'Ready for HighJump' : 'Outbound Excel'}</h2>
         <p>{isSalesOrder
           ? 'Confirm the order details, then download the file to upload to HighJump.'
-          : 'Use a prepared request containing Approved No, Job Id and Req Qty. Export rechecks all rows and stock availability.'}</p>
+          : 'Export rechecks serials and inventory. Only validated, included rows are exported; excluded Month End rows are listed with their reasons.'}</p>
         <fieldset disabled={busy}><div className="files">
           <label>Delivery date<input required type="date" value={deliveryDate} onChange={e => {
             const value = e.target.value; setDeliveryDate(value);

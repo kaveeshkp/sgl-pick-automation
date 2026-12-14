@@ -9,7 +9,7 @@ export async function finalPick(
   allocation: Input,
   options: Data,
 ) {
-  const includeStickers = options.pick_flow !== "barcode";
+  const includeStickers = !["barcode", "month_end"].includes(options.pick_flow);
   if (options.report_complete !== "true")
     fail("Confirm the allocation report is complete for this job");
   const wb = new ExcelJS.Workbook();
@@ -84,6 +84,7 @@ export async function finalPick(
     locations = new Map<string, { location: string; qty: number }[]>(),
     seen = new Set<string>(),
     source: any[][] = [];
+  let matchingLoads = 0;
   for (const record of table(allocation, [
     "load id",
     "item number",
@@ -94,6 +95,7 @@ export async function finalPick(
     const r = record.values,
       load = text(r["load id"]);
     if (!masters.has(load)) continue;
+    matchingLoads++;
     let item = text(r["item number"]);
     if (!tuples.has(JSON.stringify([load, item])) && item.startsWith("SGL-"))
       item = item.slice(4);
@@ -113,6 +115,8 @@ export async function finalPick(
     locations.get(pair)!.push({ location, qty });
     source.push([load, item, pick, qty, location, record.row]);
   }
+  if (options.pick_flow === "month_end" && !matchingLoads)
+    fail("This allocation report contains none of the Month End Load IDs. Add the report for this job.");
   for (const name of ["Sheet1", "Summary", "Sticker", "Allocation Data"]) {
     const s = wb.getWorksheet(name);
     if (s) wb.removeWorksheet(s.id);

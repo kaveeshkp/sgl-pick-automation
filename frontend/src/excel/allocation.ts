@@ -49,7 +49,7 @@ export function metadata(input: Input): Data {
     ),
   };
 }
-export function reviewAllocation(outbound: Input, allocation: Input): Data {
+export function reviewAllocation(outbound: Input, allocation: Input, options: Data = {}): Data {
   const meta = metadata(outbound),
     demand = new Map<string, number>(),
     pairs = new Map<string, string[]>();
@@ -82,6 +82,8 @@ export function reviewAllocation(outbound: Input, allocation: Input): Data {
     "pick location",
     "pick id",
   ]);
+  if (options.pick_flow === "month_end" && !records.some(record => loads.has(text(record.values["load id"]))))
+    issue("blocking", "wrong_report", "This allocation report contains none of the Month End Load IDs. Add the report for this job.", "Allocation report");
   for (const record of records) {
     const r = record.values,
       load = text(r["load id"]);
