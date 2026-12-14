@@ -36,7 +36,7 @@ export async function dispatch(payload: EnginePayload): Promise<any> {
           file("item_master", true),
           options,
         )
-      : matchSerials(file("request")!, file("inventory")!, flow);
+      : matchSerials(file("request")!, file("inventory")!, flow, options);
   if (
     path.startsWith("/api/export/") &&
     ["sales_order", "barcode", "month_end"].includes(flow)
@@ -76,7 +76,7 @@ export async function dispatch(payload: EnginePayload): Promise<any> {
   if (path === "/api/outbound-metadata") return metadata(file("outbound")!);
   if (path === "/api/allocation-review")
     return reviewAllocation(file("outbound")!, file("allocation")!);
-  if (path === "/api/final-pick/sales_order")
-    return finalPick(file("outbound")!, file("allocation")!, options);
+  if (["/api/final-pick/sales_order", "/api/final-pick/barcode"].includes(path))
+    return finalPick(file("outbound")!, file("allocation")!, {...options, pick_flow: flow});
   fail("Unsupported browser Excel operation.");
 }

@@ -9,6 +9,7 @@ export async function finalPick(
   allocation: Input,
   options: Data,
 ) {
+  const includeStickers = options.pick_flow !== "barcode";
   if (options.report_complete !== "true")
     fail("Confirm the allocation report is complete for this job");
   const wb = new ExcelJS.Workbook();
@@ -62,7 +63,7 @@ export async function finalPick(
       item = text(r.DISPLAY_ITEM_NUMBER);
     if (!masters.has(load) || !item)
       fail("Detail has an unknown Load ID or missing item");
-    if (text(r.ORDER_UOM).toUpperCase() !== "NOS")
+    if (includeStickers && text(r.ORDER_UOM).toUpperCase() !== "NOS")
       fail("Sticker conversion is only defined for NOS units");
     const attrs = Array.from({ length: 11 }, (_, i) =>
         text(r[`GEN_ATTRIBUTE_VALUE${i + 1}`]),
@@ -204,8 +205,8 @@ export async function finalPick(
     { formula: `SUM(H2:H${last})`, result: orderedTotal },
     { formula: `SUM(I2:I${last})`, result: allocatedTotal },
   ]);
-  const sticker = wb.addWorksheet("Sticker");
-  sticker.addRow([
+  const sticker = includeStickers ? wb.addWorksheet("Sticker") : undefined;
+  sticker?.addRow([
     "Load ID",
     "Order#",
     "Of",
@@ -216,6 +217,7 @@ export async function finalPick(
     "Total QTY",
   ]);
   for (const [load, master] of masters) {
+    if (!sticker) break;
     const count = counts.get(load) || 0;
     for (let n = 1; n <= count; n++) {
       const route = text(master.SHIP_TO_ADDR3),
@@ -254,7 +256,7 @@ export async function finalPick(
     "Source Row",
   ]);
   clean.addRows(source);
-  for (const s of [grouped, summary, sticker, clean]) {
+  for (const s of [grouped, summary, ...(sticker ? [sticker] : []), clean]) {
     style(s);
     for (let c = 1; c <= s.columnCount; c++)
       s.getColumn(c).width = c === 10 ? 55 : 24;

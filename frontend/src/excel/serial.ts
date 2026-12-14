@@ -1,14 +1,22 @@
 import { table, text, decimal, ATTRIBUTES, fail } from "./io.ts";
-import type { Input, Data } from "./io.ts";
+import type { Input, Data, RecordRow } from "./io.ts";
+export function serialRequests(request: Input, flow: string, options: Data = {}): RecordRow[] {
+  return table(request, ["serial", "item code"], {serial1: "serial", ...(flow === "barcode" ? {qty: "req qty", "item qty": "req qty"} : {})}).map(r => ({...r, values: {
+    ...r.values,
+    ...(flow === "barcode" ? {
+      "approved no": text(options.barcode_load_id) || r.values["approved no"],
+      "job id": text(options.barcode_job_id) || r.values["job id"],
+    } : {}),
+  }}));
+}
 export function matchSerials(
   request: Input,
   inventoryInput: Input,
   flow: string,
+  options: Data = {},
 ): Data {
   if (!["barcode", "month_end"].includes(flow)) fail("Unsupported pick type");
-  const requests = table(request, ["serial", "item code"], {
-      serial1: "serial",
-    }),
+  const requests = serialRequests(request, flow, options),
     inventory = table(
       inventoryInput,
       ["supplier hu", "pallet", "display item number"],
@@ -40,7 +48,11 @@ export function matchSerials(
   const result = requests.map((r) => {
     const v = r.values,
       serial = text(v.serial),
-      matches = exact.get(serial) || [],
+      exactMatches = exact.get(serial) || [],
+      numericMatches = digits(serial) ? numeric.get(normalized(serial)) || [] : [],
+      matches = exactMatches.length ? exactMatches :
+        flow === "barcode" && options.confirm_leading_zeros === "true" && numericMatches.length === 1 &&
+        text(numericMatches[0].values["display item number"]) === text(v["item code"]) ? numericMatches : [],
       issues: string[] = [];
     let status = "matched",
       suggestions: Data[] = [];
@@ -85,6 +97,7 @@ export function matchSerials(
       sheet: r.sheet,
       row: r.row,
       serial,
+      ...(flow === "barcode" && options.confirm_leading_zeros === "true" ? {matched_serial: matches.length === 1 ? text(matches[0].values["supplier hu"]) : ""} : {}),
       item: text(v["item code"]),
       status,
       suggestions,

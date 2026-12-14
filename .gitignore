@@ -26,6 +26,11 @@
 *.sqlite*
 *.db
 *.db-*
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+.dev.vars
+.dev.vars.*
 
 # Dependencies, caches, outputs and local databases.
 .venv/
@@ -38,6 +43,22 @@ browser-dist/
 cloud-dist/
 frontend/public/python-runtime/
 coverage/
+tmp/
+temp/
+artifacts/
+output/
+outputs/
+.vercel/
+.vite/
+.cache/
+.playwright/
+playwright-report/
+test-results/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
 *.log
 *.tsbuildinfo
 worker-proof/private/
@@ -45,10 +66,19 @@ worker-proof/test/local-admin.sql
 worker-proof/wrangler.cloud.jsonc
 
 # Customer workbooks and generated business documents never belong in Git.
+/SGL -BARCODE/
+/SGL -MONTH END/
+/SGL -SALES ORDER/
+/data/
+/reference-efl-mas/
 *.xlsx
 *.xlsm
 *.xls
+*.xlsb
+*.xltx
+*.xltm
 *.csv
+*.tsv
 *.pdf
 *.mp4
 *.mp3

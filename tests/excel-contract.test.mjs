@@ -67,3 +67,20 @@ for (const [index, item] of contract.cases.entries())
     if (item.workbook) assert.deepEqual(await inspect(result), item.workbook);
     else assert.deepEqual(result, item.expected);
   });
+
+
+test("barcode allocation produces QR Summary without route stickers or outlet sequence", async () => {
+  const sample = contract.cases.find(c => c.path === "/api/final-pick/sales_order" && c.workbook);
+  assert.ok(sample, "Final pick fixture is required");
+  const result = await dispatch({
+    path: "/api/final-pick/barcode",
+    options: {...sample.options, outlet_sequence: "", route_code: ""},
+    files: Object.fromEntries(Object.entries(sample.files).map(([role, file]) =>
+      [role, {name: file.name, bytes: files.get(file.id)}])),
+  });
+  const workbook = await inspect(result);
+  assert.equal(workbook.some(s => s.name === "Sticker"), false);
+  assert.deepEqual(workbook.find(s => s.name === "Summary"), sample.workbook.find(s => s.name === "Summary"));
+  assert.ok(workbook.find(s => s.name === "Summary").images.length > 0);
+  assert.ok(workbook.some(s => s.name === "Allocation Data"));
+});

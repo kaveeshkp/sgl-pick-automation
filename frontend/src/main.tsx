@@ -244,6 +244,8 @@ function PickWorkspace({
   }, [savedReady, outboundFile, itemMaster, inventory, inventorySavedAt, jobId, route, flow]);
 
   const isSalesOrder = flow === 'sales_order';
+  const hasFinalPick = isSalesOrder || flow === 'barcode';
+  const [confirmLeadingZeros, setConfirmLeadingZeros] = useState(false);
   const browserProcessing=true;
   const sourceMetadata=requestMetadata(result?.rows || []);
   const effectiveJobId=jobId.trim() || sourceMetadata.job.value;
@@ -400,22 +402,22 @@ function PickWorkspace({
     event.preventDefault();
     if (!outboundFile || !allocationFile || !outboundMetadata || !metadataConfirmed || !alignment || alignment.blocking) return;
     setBusy(true); setError('');
-    setProcessingMessage('Reconciling allocation and creating Summary, QR codes and stickers.');
+    setProcessingMessage(isSalesOrder ? 'Reconciling allocation and creating Summary, QR codes and stickers.' : 'Reconciling allocation and creating Summary with QR codes.');
     try {
       const data = new FormData();
       data.append('outbound', outboundFile); data.append('allocation', allocationFile);
       data.append('route_code', routeCode); data.append('report_complete', String(reportComplete));
       data.append('outlet_sequence',stickerSequence);data.append('job_id_override',correctedJob.trim());
       if(correctedArrival)data.append('arrival_date_override',correctedArrival);
-      const response = await excelFetch('/api/final-pick/sales_order', {method: 'POST', headers: await buildAuthHeaders(), body: data});
+      const response = await excelFetch(`/api/final-pick/${flow}`, {method: 'POST', headers: await buildAuthHeaders(), body: data});
       if (!response.ok) {const body = await response.json(); throw new Error(body.detail || 'Final pick generation failed');}
       if (finalDownload) URL.revokeObjectURL(finalDownload);
       const finalFile = new File([await response.blob()], 'SGL_final_pick.xlsx');
       const url = URL.createObjectURL(finalFile);
       setFinalDownload(url); setStep(4);
-      setFeedback('Final workbook created. Summary, QR codes and stickers are ready to download.');
+      setFeedback(isSalesOrder ? 'Final workbook created. Summary, QR codes and stickers are ready to download.' : 'Barcode final workbook created. Summary and QR codes are ready to download.');
       triggerBrowserDownload(url, 'SGL_final_pick.xlsx');
-      await rememberOutput(outboundFile, finalFile);
+      if (isSalesOrder) await rememberOutput(outboundFile, finalFile);
     } catch (err) {setError(err instanceof Error ? err.message : String(err));}
     finally {setBusy(false);}
   }
@@ -431,6 +433,7 @@ function PickWorkspace({
         const data = new FormData();
         data.append('request', request);
         data.append('inventory', inventory);
+        if (flow === 'barcode') {data.append('barcode_load_id', customLoadId.trim());data.append('barcode_job_id', jobId.trim());data.append('confirm_leading_zeros', String(confirmLeadingZeros));}
         if (isSalesOrder) {
           if (itemMaster) data.append('item_master', itemMaster);
           if (loadDate) data.append('load_date', loadDate);
@@ -507,6 +510,7 @@ function PickWorkspace({
         const data = new FormData();
         data.append('request', request);
         data.append('inventory', inventory);
+        if (flow === 'barcode') {data.append('barcode_load_id', customLoadId.trim());data.append('barcode_job_id', jobId.trim());data.append('confirm_leading_zeros', String(confirmLeadingZeros));}
         if (isSalesOrder) {
           if (itemMaster) data.append('item_master', itemMaster);
           if (loadDate) data.append('load_date', loadDate);
@@ -529,10 +533,10 @@ function PickWorkspace({
           throw new Error(typeof body.detail === 'string' ? body.detail : 'Check the export fields.');
         }
         const blob = await response.blob();
-        if (isSalesOrder) {
-          const file=new File([blob], 'SGL_sales_order_outbound.xlsx');
+        if (hasFinalPick) {
+          const file=new File([blob], `SGL_${flow}_outbound.xlsx`);
           replaceOutbound(file);
-          await rememberOutput(file);
+          if (isSalesOrder) await rememberOutput(file);
         }
         setFeedback('Outbound workbook created and retained. Upload it to HighJump and release the load in Körber before importing allocation.');
         const url = URL.createObjectURL(blob);
@@ -638,7 +642,7 @@ function PickWorkspace({
     </section>
     <div className="job-strip"><span className="job-title">Order job <b>{effectiveJobId || 'New'}</b></span><span className="route-tag">{effectiveRoute || (sourceMetadata.route.values.length>1&&!sourceMetadata.route.needsInput?'Routes from request':'Route not assigned')}</span><span className="load-date-label">Load date <b>{loadDate ? new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(loadDate+'T00:00:00Z')) : 'Not set'}</b></span>{busy && <span className="status-pill">Processing…</span>}</div>
     <nav className="workflow" aria-label="Order preparation steps">
-      {stepNames.slice(0, isSalesOrder ? 5 : 3).map((name, index) => <button type="button" key={name} disabled={busy || ((index === 1 || index === 2) && !result) || (index === 4 && !finalDownload)} className={step === index ? 'current' : ((index === 0 && result) || (index === 1 && canExport) || (index === 3 && finalDownload)) ? 'completed' : ''} aria-current={step === index ? 'step' : undefined} onClick={() => setStep(index)}><span>{String(index + 1).padStart(2, '0')}</span><div className="step-copy"><b>{name}</b><small>{['Request & inventory','Resolve stock choices','Export for upload','Released load report','QR codes & stickers'][index]}</small></div></button>)}
+      {stepNames.slice(0, hasFinalPick ? 5 : 3).map((name, index) => <button type="button" key={name} disabled={busy || ((index === 1 || index === 2) && !result) || (index === 4 && !finalDownload)} className={step === index ? 'current' : ((index === 0 && result) || (index === 1 && canExport) || (index === 3 && finalDownload)) ? 'completed' : ''} aria-current={step === index ? 'step' : undefined} onClick={() => setStep(index)}><span>{String(index + 1).padStart(2, '0')}</span><div className="step-copy"><b>{name}</b><small>{['Request & inventory','Resolve stock choices','Export for upload','Released load report',isSalesOrder ? 'QR codes & stickers' : 'Summary & QR codes'][index]}</small></div></button>)}
     </nav>
 
     {feedback && <WorkflowNotice title="Saved output" tone="success">{feedback}</WorkflowNotice>}
@@ -660,13 +664,18 @@ function PickWorkspace({
           onStock={value=>{setStockCategory(value);resetFilesAndResolutions();}} onDate={value=>{setLoadDate(value);resetFilesAndResolutions();}}
           onCustom={value=>{setCustomLoad(value);resetFilesAndResolutions();}} onLoadId={value=>{setCustomLoadId(value);resetFilesAndResolutions();}}
           onDestination={value=>{setDestination(value);resetFilesAndResolutions();}} onSequence={value=>{setOutletSequence(value);resetFilesAndResolutions();}}/>
+        {flow === 'barcode' && <div className="files">
+          <label>Load ID (if missing from request)<input value={customLoadId} onChange={e=>{setCustomLoadId(e.target.value);resetFilesAndResolutions();}} placeholder="e.g. SGL-261114-2"/></label>
+          <label>Job ID (if missing from request)<input value={jobId} onChange={e=>{setJobId(e.target.value);resetFilesAndResolutions();}}/></label>
+          <label className="checkbox-label"><input type="checkbox" checked={confirmLeadingZeros} onChange={e=>{setConfirmLeadingZeros(e.target.checked);resetFilesAndResolutions();}}/>I confirm leading zeros may be missing from request serials. Match only a unique inventory serial with the same item.</label>
+        </div>}
         {isSalesOrder && request && <><RequestColumns file={request} available={!!health.ai?.available} storageKey={`sgl-column-mappings:${userLabel || 'local'}`} preview={previewRequestColumns} suggest={suggestRequestColumns} apply={mapping=>{setRequestColumns(mapping);resetFilesAndResolutions();}}/>
         {requestColumns && <p className="automatic-note">Custom mapping active: {requestColumns.sheet}, header row {requestColumns.header_row}. <button className="text-button" type="button" onClick={()=>{setRequestColumns(undefined);resetFilesAndResolutions();}}>Use standard format instead</button></p>}</>}
         <div className="action-bar"><span>{!request || !inventory ? 'Add the customer request and inventory to continue' : isSalesOrder && !itemMaster ? 'Add your Item Master to complete setup' : `${isSalesOrder?3:2} files ready for checking`}</span><button disabled={!request || !inventory || (isSalesOrder && !itemMaster)}>{busy ? 'Checking files…' : 'Check order'}</button></div>
       </fieldset>
     </form>
     {isSalesOrder && <JobHistory owner={userLabel || 'local'} revision={historyRevision} busy={busy} resume={openHistoryJob}/>}
-    {isSalesOrder && <section className="allocation-stage" hidden={step !== 3}>
+    {hasFinalPick && <section className="allocation-stage" hidden={step !== 3}>
       <div className="eyebrow">STEP 04</div>
       <h2>Add the allocation report</h2>
       <p>Upload the report downloaded after the load was released in Körber. Keep the original columns.</p>
@@ -679,10 +688,10 @@ function PickWorkspace({
           {!outboundMetadata.needs_job_id && <p>Job ID is taken from the workbook. The filename is not used.</p>}
           <div className="files">{outboundMetadata.needs_job_id && <label>Job ID (missing or conflicting in workbook)<input required value={correctedJob} onChange={e=>{setCorrectedJob(e.target.value);setMetadataConfirmed(false);}} placeholder="Enter the correct Job ID"/></label>}
           <label>Correct arrival date (if needed)<input required={!outboundMetadata.arrival_dates.length} type="date" value={correctedArrival} onChange={e=>{setCorrectedArrival(e.target.value);setMetadataConfirmed(false);}}/></label>
-          {outboundMetadata.needs_outlet_sequence && <label>Sticker outlet sequence<input required type="number" min="1" step="1" value={stickerSequence} onChange={e=>{setStickerSequence(e.target.value);setMetadataConfirmed(false);}}/><small>Required for NO-OUTLET orders. Do not use the Load ID suffix unless that is the correct outlet sequence.</small></label>}</div>
+          {isSalesOrder && outboundMetadata.needs_outlet_sequence && <label>Sticker outlet sequence<input required type="number" min="1" step="1" value={stickerSequence} onChange={e=>{setStickerSequence(e.target.value);setMetadataConfirmed(false);}}/><small>Required for NO-OUTLET orders. Do not use the Load ID suffix unless that is the correct outlet sequence.</small></label>}</div>
           <label className="checkbox-label"><input required type="checkbox" checked={metadataConfirmed} onChange={e=>setMetadataConfirmed(e.target.checked)}/>{outboundMetadata.needs_job_id?'I confirm the corrected Job ID and dates':'I confirm the dates, including any corrections above'}</label>
         </div>}
-        <details className="optional-settings"><summary>Optional sticker settings</summary><label>Fallback route code<input value={routeCode} placeholder="e.g. KAND" onChange={e => setRouteCode(e.target.value)}/><small>Only used if the saved order has no route.</small></label></details>
+        {isSalesOrder && <details className="optional-settings"><summary>Optional sticker settings</summary><label>Fallback route code<input value={routeCode} placeholder="e.g. KAND" onChange={e => setRouteCode(e.target.value)}/><small>Only used if the saved order has no route.</small></label></details>}
         {alignmentBusy && <p role="status">Comparing allocation with the saved order…</p>}
         {alignmentError && <p role="alert" className="review-warning">{alignmentError}</p>}
         {alignment && <div className="allocation-block"><div className="allocation-block-heading"><span className="allocation-step-number">04</span><h3>Allocation check {alignment.blocking ? `· ${alignment.blocking} issues to fix` : '· ready to review'}</h3></div>
@@ -692,11 +701,11 @@ function PickWorkspace({
           {alignment.issues.filter(i=>i.code!=='metadata').map((issue,index)=><p className="review-warning" key={index}><b>{issue.level==='blocking'?'Fix required':'Review'}:</b> {issue.message}<br/><small>{issue.source}</small></p>)}
           <small>{alignment.note}</small></div>}
         <div className="allocation-finish"><label className="checkbox-label"><input type="checkbox" required disabled={!allocationFile || !alignment || alignmentBusy} checked={reportComplete} onChange={e => setReportComplete(e.target.checked)}/>This allocation report is complete for the released job</label>
-        <p className="automatic-note">Summary, QR codes and stickers are created together. Sticker numbering restarts for each load.</p>
-        <button disabled={!outboundFile || !allocationFile || !reportComplete || !outboundMetadata || !metadataConfirmed || !alignment || alignment.blocking>0 || alignmentBusy || (outboundMetadata.needs_outlet_sequence && !stickerSequence)}>{busy?'Creating final pick…':'Create final pick'}</button></div>
+        <p className="automatic-note">{isSalesOrder ? 'Summary, QR codes and stickers are created together. Sticker numbering restarts for each load.' : 'Barcode picks include Summary and QR codes.'}</p>
+        <button disabled={!outboundFile || !allocationFile || !reportComplete || !outboundMetadata || !metadataConfirmed || !alignment || alignment.blocking>0 || alignmentBusy || (isSalesOrder && outboundMetadata.needs_outlet_sequence && !stickerSequence)}>{busy?'Creating final pick…':'Create final pick'}</button></div>
       </fieldset></form>
     </section>}
-    {step === 4 && finalDownload && <section className="final-panel"><div className="eyebrow">STEP 05 · COMPLETE</div><h2>Your final pick is ready</h2><p>Your workbook includes the reconciled allocation, Summary with QR codes and route stickers.</p><div className="deliverables"><div><b>Summary</b><p>Order and allocated quantities, with actual pick locations.</p></div><div><b>QR codes</b><p>Item and Load ID codes, ready to scan.</p></div><div><b>Route stickers</b><p>One sticker for every allocated unit.</p></div></div><button type="button" onClick={() => triggerBrowserDownload(finalDownload, 'SGL_final_pick.xlsx')}>Download final pick Excel</button></section>}
+    {step === 4 && finalDownload && <section className="final-panel"><div className="eyebrow">STEP 05 · COMPLETE</div><h2>Your final pick is ready</h2><p>{isSalesOrder ? 'Your workbook includes the reconciled allocation, Summary with QR codes and route stickers.' : 'Your workbook includes the reconciled allocation and Summary with QR codes.'}</p><div className="deliverables"><div><b>Summary</b><p>Order and allocated quantities, with actual pick locations.</p></div><div><b>QR codes</b><p>Item and Load ID codes, ready to scan.</p></div>{isSalesOrder && <div><b>Route stickers</b><p>One sticker for every allocated unit.</p></div>}</div><button type="button" onClick={() => triggerBrowserDownload(finalDownload, 'SGL_final_pick.xlsx')}>Download final pick Excel</button></section>}
     {error && <p role="alert" className="error">{error}</p>}
     {result && <section hidden={step !== 1 && step !== 2} className={step === 2 ? 'export-stage' : 'review-stage'} aria-live="polite">
       {step===2 && <WorkflowNotice title="Ready to prepare the upload">This creates an Excel file. HighJump upload and Körber load release are completed separately in those systems.</WorkflowNotice>}
@@ -892,7 +901,7 @@ function PickWorkspace({
           <label className="checkbox-label"><input required type="checkbox" checked={detailsConfirmed} onChange={e=>setDetailsConfirmed(e.target.checked)}/>I confirm the Job ID, route and dates for this order</label></div>}
         <div className="export-buttons">
           <button type="submit" disabled={!canExport || (isSalesOrder && !detailsConfirmed)}>{busy ? 'Processing…' : 'Download HighJump Excel'}</button>
-          {isSalesOrder && outboundFile && <button type="button" className="btn-secondary" onClick={() => setStep(3)}>Load released? Add allocation</button>}
+          {hasFinalPick && outboundFile && <button type="button" className="btn-secondary" onClick={() => setStep(3)}>Load released? Add allocation</button>}
           {isSalesOrder && (
             <button type="button" className="btn-secondary" disabled={busy} onClick={downloadReviewReport}>
               Download review report

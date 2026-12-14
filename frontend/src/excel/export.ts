@@ -3,7 +3,7 @@ import schemas from "./schemas.json" with { type: "json" };
 import { ATTRIBUTE_LABELS, table, text, decimal, fail } from "./io.ts";
 import type { Input, Data } from "./io.ts";
 import { validateSales } from "./validate.ts";
-import { matchSerials } from "./serial.ts";
+import { matchSerials, serialRequests } from "./serial.ts";
 export { ExcelJS };
 export function style(sheet: ExcelJS.Worksheet) {
   sheet.getRow(1).eachCell((c) => {
@@ -157,14 +157,10 @@ export async function outbound(
     if (!details.length)
       fail("No valid included Sales Order rows remain for export");
   } else {
-    const result = matchSerials(request, inventory, flow);
+    const result = matchSerials(request, inventory, flow, options);
     if (!result.request_rows || result.matched !== result.request_rows)
       fail("Resolve all serial and item matching issues before exporting");
-    const records = table(
-        request,
-        ["serial", "item code", "approved no", "job id", "req qty"],
-        { serial1: "serial" },
-      ),
+    const records = serialRequests(request, flow, options),
       used = new Set<string>(),
       lines = new Map<string, number>();
     for (let i = 0; i < records.length; i++) {
@@ -179,9 +175,10 @@ export async function outbound(
         fail(
           `This serial export currently supports quantity 1 per row; review row ${records[i].row}`,
         );
-      if (used.has(row.serial))
+      const matchedSerial = row.matched_serial || row.serial;
+      if (used.has(matchedSerial))
         fail(`Serial requested more than once at row ${records[i].row}`);
-      used.add(row.serial);
+      used.add(matchedSerial);
       if (
         decimal(candidate.actual_qty)
           .minus(decimal(candidate.unavailable_qty))
