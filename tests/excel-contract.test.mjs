@@ -138,3 +138,45 @@ test("Month End prepares raw location loads, audits exclusions and reconciles QR
   assert.deepEqual(summary.values[1].slice(7,10),[2,2,'BIN-A(2)']);assert.equal(summary.images.length,3);
   assert.ok(final.some(s=>s.name==='Excluded Rows'));
 });
+
+test("Month End company template handles aliases and requires explicit section and pallet reconciliation", async () => {
+  const {default: ExcelJS} = await import('../frontend/node_modules/exceljs/excel.js');
+  const make = async (headers,rows,name='Sheet1')=>{
+    const wb=new ExcelJS.Workbook(),s=wb.addWorksheet(name);s.addRow(headers);s.addRows(rows);
+    return new Uint8Array(await wb.xlsx.writeBuffer());
+  };
+  const options={month_end_workflow:'true',month_end_template:'company_5',month_end_job_id:'123',load_date:'2026-12-01',delivery_date:'2026-12-02',arrival_date:'2026-12-02',week:'49',pick_label:'MONTH END'};
+  const request={name:'raw.xlsx',bytes:await make(['Item Code','Item Qty','Serial1','LOCATION','Route Seq'],[['ITEM',1,'S1','TAMBUTTEGAMA',1],['ITEM',1,'S2','TAMBUTTEGAMA',1],['ITEM',1,'S3','ANURADHAPURA',2]])};
+  const inventory={name:'inv.xlsx',bytes:await make(['Supplier Hu','Pallet','Display Item Number','Actual Qty','Unavailable Qty','Status','Color','Size','Style','Supplier','Plant','Client So','Client So Line','Po Cust Dec','Customer Ref Number','Item Id','Invoice Number 1'],[['S1','P1','ITEM',1,0,'Available','1','MODEL','NA','SUP-A','GOD','NA','NA','NA','NA','NA','NA'],['S2','P2','ITEM',1,0,'Available','0','MODEL','NA','SUP-B','GOD','NA','NA','NA','NA','NA','NA'],['S3','P3','ITEM',1,0,'Available','1','MODEL','NA','SUP-C','GOD','NA','NA','NA','NA','NA','NA']])};
+  const review=await dispatch({path:'/api/validate/month_end',files:{request,inventory},options});
+  assert.equal(review.ready,3);assert.equal(review.rows[0].load_id,'TAMBU-261201-1');assert.equal(review.rows[2].load_id,'ANURA-261201-2');
+  assert.ok(review.rows[1].warnings.some(w=>w.includes('Color is 0')));
+  const prepared={name:'prepared.xlsx',bytes:await make(['Job Id','Approved No','Req Location','Route','Item Code','Req Qty','Route Seq','SERIALS','COMMENTS'],[[123,'TAMBU-261201-1','TAMBU','JAFFNA','ITEM',1,1,'S1','NO ISSUE'],['Job Id','Approved No','Req Location','Route','Item Code','Req Qty','SERIAL','COMMENTS',null],[123,'TAMBU-261201A-1','TAMBU','JAFFNA','ITEM-IN',1,'','NO ISSUE',null]])};
+  await assert.rejects(dispatch({path:'/api/validate/month_end',files:{request:prepared,inventory},options}),/Another request table/);
+  const firstOptions={...options,month_end_request_section:'first'};
+  const first=await dispatch({path:'/api/validate/month_end',files:{request:prepared,inventory},options:firstOptions});
+  assert.equal(first.request_rows,1);assert.equal(first.ready,1);assert.equal(first.request_scope.skipped,1);
+  const scoped=await inspect(await dispatch({path:'/api/export/month_end',files:{request:prepared,inventory},options:firstOptions}));
+  assert.ok(scoped.some(s=>s.name==='Request Scope'));
+  const outbound={name:'out.xlsx',bytes:await dispatch({path:'/api/export/month_end',files:{request,inventory},options})};
+  const exported=await inspect(outbound.bytes),d=exported.find(s=>s.name==='OutBound Detail').values;
+  assert.equal(d[0][13],'CUST_PART');assert.deepEqual(d.slice(1).map(r=>r[9]),[1,2,3]);assert.equal(d[2][27],'0');
+  await assert.rejects(dispatch({path:'/api/validate/month_end',files:{request,inventory},options:{...options,month_end_template:'unknown'}}),/supported Month End template/);
+  const allocation=async rows=>({name:'allocation.xlsx',bytes:await make(['Load ID','Item Number','Quantity','Pick Location','Pick ID','HU ID'],rows)});
+  const rows=[['TAMBU-261201-1','SGL-ITEM',1,'BIN-A','K1','P1'],['TAMBU-261201-1','SGL-ITEM',1,'BIN-B','K2','P2'],['ANURA-261201-2','SGL-ITEM',1,'BIN-C','K3','P3']];
+  const correct=await allocation(rows);
+  const goodReview=await dispatch({path:'/api/allocation-review',files:{outbound,allocation:correct},options:{pick_flow:'month_end'}});
+  assert.equal(goodReview.blocking,0);assert.equal(goodReview.allocated_units,3);
+  const final=await inspect(await dispatch({path:'/api/final-pick/month_end',files:{outbound,allocation:correct},options:{report_complete:'true'}}));
+  const summary=final.find(s=>s.name==='Summary');
+  assert.deepEqual(summary.values.slice(1,-1).map(r=>r.slice(7,9)),[[2,2],[1,1]]);
+  assert.equal(summary.images.length,6);assert.ok(final.some(s=>s.name==='Month End Review'));assert.equal(final.some(s=>s.name==='Sticker'),false);
+  for (const mode of ['missing','unknown','overallocated']) {
+    const altered=rows.map(r=>[...r]);
+    altered[1][5]=mode==='missing'?'':mode==='unknown'?'OTHER-PALLET':'P1';
+    const bad=await allocation(altered);
+    const badReview=await dispatch({path:'/api/allocation-review',files:{outbound,allocation:bad},options:{pick_flow:'month_end'}});
+    assert.ok(badReview.issues.some(i=>i.level==='blocking'&&i.code==='pallet'));
+    await assert.rejects(dispatch({path:'/api/final-pick/month_end',files:{outbound,allocation:bad},options:{report_complete:'true'}}),/HU ID|not a requested pallet|exceeds requested quantity/);
+  }
+});

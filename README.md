@@ -56,4 +56,5 @@ Before pushing, stage only intended files, run `npm run check:repository` and re
 - [Accounts and sessions](docs/native-auth.md)
 - [Sales Order logic](docs/sales-order-final-logic.md)
 - [Workbook mapping evidence](docs/sales-order-mapping.md)
+- [Month End workflow and verified company sample](docs/month-end-pick.md)
 - [Security](SECURITY.md)

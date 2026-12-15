@@ -4,12 +4,15 @@ import type { Data, Input } from "./io.ts";
 import { identityKeys } from "./allocation.ts";
 import { qrPNG, base64 } from "./qr.ts";
 import { drawingCompatibility, validDrawingAnchors } from "./compat.ts";
+import {monthEndPallets,checkMonthEndHU} from "./monthEndAllocation.ts";
 export async function finalPick(
   outbound: Input,
   allocation: Input,
   options: Data,
 ) {
   const includeStickers = !["barcode", "month_end"].includes(options.pick_flow);
+  const isMonthEnd = options.pick_flow === "month_end";
+  const pallets = isMonthEnd ? monthEndPallets(outbound) : null;
   if (options.report_complete !== "true")
     fail("Confirm the allocation report is complete for this job");
   const wb = new ExcelJS.Workbook();
@@ -68,15 +71,16 @@ export async function finalPick(
     const attrs = Array.from({ length: 11 }, (_, i) =>
         text(r[`GEN_ATTRIBUTE_VALUE${i + 1}`]),
       ),
-      key = JSON.stringify([load, item, attrs]),
+      key = isMonthEnd ? JSON.stringify([load,item]) : JSON.stringify([load, item, attrs]),
       pair = JSON.stringify([load, item]);
-    if (!demand.has(key)) demand.set(key, { load, item, attrs, qty: 0 });
+    if (!demand.has(key)) demand.set(key, { load, item, attrs, qty: 0, attributeValues: attrs.map(()=>new Set<string>()) });
+    attrs.forEach((value,i)=>demand.get(key)!.attributeValues[i].add(value));
     demand.get(key)!.qty += whole(r.QTY);
     if (!tuples.has(pair)) tuples.set(pair, new Set());
     tuples.get(pair)!.add(JSON.stringify(attrs));
   }
   if (!demand.size) fail("Outbound workbook has no demand");
-  if ([...tuples.values()].some((set) => set.size > 1))
+  if (!isMonthEnd && [...tuples.values()].some((set) => set.size > 1))
     fail(
       "Allocation cannot distinguish multiple attribute tuples for the same load/item",
     );
@@ -110,14 +114,16 @@ export async function finalPick(
     const qty = whole(r.quantity),
       location = text(r["pick location"]);
     if (qty && !location) fail(`Missing location for Pick ID ${pick}`);
+    const palletIssue = pallets ? checkMonthEndHU(pallets,pair,r,qty) : "";
+    if (palletIssue) fail(palletIssue);
     allocated.set(pair, (allocated.get(pair) || 0) + qty);
     if (!locations.has(pair)) locations.set(pair, []);
     locations.get(pair)!.push({ location, qty });
-    source.push([load, item, pick, qty, location, record.row]);
+    source.push([load, item, pick, qty, location, record.row, ...(isMonthEnd ? [text(r["hu id"])] : [])]);
   }
   if (options.pick_flow === "month_end" && !matchingLoads)
     fail("This allocation report contains none of the Month End Load IDs. Add the report for this job.");
-  for (const name of ["Sheet1", "Summary", "Sticker", "Allocation Data"]) {
+  for (const name of ["Sheet1", "Summary", "Sticker", "Allocation Data", ...(isMonthEnd ? ["Month End Review"] : [])]) {
     const s = wb.getWorksheet(name);
     if (s) wb.removeWorksheet(s.id);
   }
@@ -156,8 +162,9 @@ export async function finalPick(
     shortages: number[] = [];
   let orderedTotal = 0,
     allocatedTotal = 0;
-  for (const { load, item, attrs, qty } of demand.values()) {
-    grouped.addRow([load, item, attrs[0], attrs[1], qty]);
+  for (const { load, item, attrs, qty, attributeValues } of demand.values()) {
+    const displayAttrs = isMonthEnd ? attributeValues.map((values:Set<string>)=>[...values].join(" / ")) : attrs;
+    grouped.addRow([load, item, displayAttrs[0], displayAttrs[1], qty]);
     const pair = JSON.stringify([load, item]),
       actual = allocated.get(pair) || 0;
     if (actual > qty) fail(`Allocation exceeds demand for ${load}/${item}`);
@@ -171,7 +178,7 @@ export async function finalPick(
       load,
       item,
       null,
-      attrs[1],
+      displayAttrs[1],
       null,
       first ? load : null,
       null,
@@ -258,9 +265,22 @@ export async function finalPick(
     "Quantity",
     "Pick Location",
     "Source Row",
+    ...(isMonthEnd ? ["HU ID / Pallet"] : []),
   ]);
   clean.addRows(source);
-  for (const s of [grouped, summary, ...(sticker ? [sticker] : []), clean]) {
+  const review = isMonthEnd ? wb.addWorksheet("Month End Review") : undefined;
+  if (review) {
+    review.addRow(["Review Topic","Load ID","Item","Source Value","Action"]);
+    for (const [load,master] of masters) {
+      const date=text(master.ARRIVE_DATE).slice(0,10);
+      if (date && Math.abs(Date.now()-Date.parse(date+"T00:00:00Z"))/86400000>366)
+        review.addRow(["Arrival date",load,"",date,"Confirm this source date or enter the approved correction. It was not changed automatically."]);
+    }
+    for (const {load,item,attributeValues} of demand.values())
+      if (attributeValues[0].has("0")) review.addRow(["Inventory Color",load,item,"0","Source Color 0 was retained. Review against the approved inventory; no replacement with 1 was made."]);
+    if (review.rowCount===1) review.addRow(["Source checks","","","","No old arrival date or Color 0 found."]);
+  }
+  for (const s of [grouped, summary, ...(sticker ? [sticker] : []), clean, ...(review ? [review] : [])]) {
     style(s);
     for (let c = 1; c <= s.columnCount; c++)
       s.getColumn(c).width = c === 10 ? 55 : 24;

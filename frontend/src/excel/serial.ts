@@ -1,8 +1,22 @@
 import { table, text, decimal, ATTRIBUTES, fail } from "./io.ts";
 import type { Input, Data, RecordRow } from "./io.ts";
+export function monthEndTemplate(options: Data) {
+  const name = text(options.month_end_template) || "legacy";
+  if (!["legacy", "company_5"].includes(name)) fail("Choose a supported Month End template");
+  return {prefix: name === "company_5" ? 5 : 4, pallet: name === "company_5" ? "CUST_PART" : "Pallet", continuous: name === "company_5"};
+}
+export function serialRequestScope(request: Input, flow: string, options: Data = {}) {
+  const monthEnd = flow === "month_end" && options.month_end_workflow === "true";
+  const records = table(request, ["serial", "item code"], {serial1: "serial", ...(flow === "barcode" || monthEnd ? {qty: "req qty", "item qty": "req qty"} : {}), ...(monthEnd ? {serials: "serial", location: "req location", "de location": "req location", "route seq": "route sq"} : {})});
+  const index = monthEnd ? records.findIndex(r => text(r.values["item code"]).toLowerCase() === "item code" && text(r.values["approved no"]).toLowerCase() === "approved no") : -1;
+  if (index >= 0 && options.month_end_request_section !== "first")
+    fail(`Another request table starts at ${records[index].sheet} row ${records[index].row}. Choose 'Use first request table only' to review the original serial section. The later section is not imported automatically.`);
+  return {records: index >= 0 ? records.slice(0,index) : records, skipped: index >= 0 ? records.length-index-1 : 0, section_row: index >= 0 ? records[index].row : null, sheet: records[0]?.sheet || ""};
+}
 export function serialRequests(request: Input, flow: string, options: Data = {}): RecordRow[] {
   const monthEnd = flow === "month_end" && options.month_end_workflow === "true";
-  return table(request, ["serial", "item code"], {serial1: "serial", ...(flow === "barcode" || monthEnd ? {qty: "req qty", "item qty": "req qty"} : {}), ...(monthEnd ? {"de location": "req location", "route seq": "route sq"} : {})}).map(r => ({...r, values: {
+  const template = monthEnd ? monthEndTemplate(options) : {prefix:4};
+  return serialRequestScope(request,flow,options).records.map(r => ({...r, values: {
     ...r.values,
     ...(flow === "barcode" ? {
       "approved no": text(options.barcode_load_id) || r.values["approved no"],
@@ -12,7 +26,7 @@ export function serialRequests(request: Input, flow: string, options: Data = {})
       "job id": text(options.month_end_job_id) || r.values["job id"],
       "approved no": text(r.values["approved no"]) ||
         (text(r.values["req location"]) && /^[1-9]\d*$/.test(text(r.values["route sq"])) && options.load_date
-          ? `${text(r.values["req location"]).toUpperCase().slice(0,4)}-${options.load_date.slice(2).replaceAll("-", "")}-${text(r.values["route sq"])}` : ""),
+          ? `${text(r.values["req location"]).toUpperCase().slice(0,template.prefix)}-${options.load_date.slice(2).replaceAll("-", "")}-${text(r.values["route sq"])}` : ""),
       route: text(options.month_end_route) || r.values.route,
     } : {}),
   }}));
@@ -120,7 +134,7 @@ export function matchSerials(
       ...((flow === "barcode" || monthEnd) && options.confirm_leading_zeros === "true" ? {matched_serial: matches.length === 1 ? text(matches[0].values["supplier hu"]) : ""} : {}),
       item: text(v["item code"]),
       status: reason ? "excluded" : status,
-      ...(monthEnd ? {row_key: serialRowKey(r), load_id: text(v["approved no"]), outlet: text(v["req location"]), route: text(v.route), job_id: text(v["job id"]), qty: text(v["req qty"]), base_status: status, resolution: reason ? {action: "exclude", reason} : null} : {}),
+      ...(monthEnd ? {row_key: serialRowKey(r), load_id: text(v["approved no"]), outlet: text(v["req location"]), route: text(v.route), job_id: text(v["job id"]), qty: text(v["req qty"]), base_status: status, resolution: reason ? {action: "exclude", reason} : null, warnings: status === "matched" && text(matches[0].values.color) === "0" ? ["Inventory Color is 0. Review the source attributes before exporting; the source value will be preserved."] : []} : {}),
       suggestions,
       issues,
       candidates: matches.map((m) => ({
@@ -146,6 +160,7 @@ export function matchSerials(
       if (r.status === "matched" && (selected.get(r.matched_serial || r.serial) || 0) > 1 && !r.issues.length)
         r.issues.push("More than one request row resolves to the same inventory serial");
   }
+  const scope = monthEnd ? serialRequestScope(request,flow,options) : null;
   return {
     flow,
     request_rows: result.length,
@@ -159,6 +174,6 @@ export function matchSerials(
       ),
     ].sort(),
     rows: result,
-    ...(monthEnd ? {excluded: result.filter(r => r.status === "excluded").length, unresolved: result.filter(r => r.status !== "excluded" && (r.status !== "matched" || r.issues.length)).length, included_ready: result.filter(r => r.status === "matched" && !r.issues.length).length} : {}),
+    ...(monthEnd ? {excluded: result.filter(r => r.status === "excluded").length, unresolved: result.filter(r => r.status !== "excluded" && (r.status !== "matched" || r.issues.length)).length, included_ready: result.filter(r => r.status === "matched" && !r.issues.length).length, request_scope: {sheet:scope!.sheet, section_row:scope!.section_row, skipped:scope!.skipped}} : {}),
   };
 }

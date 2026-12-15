@@ -3,7 +3,7 @@ import schemas from "./schemas.json" with { type: "json" };
 import { ATTRIBUTE_LABELS, table, text, decimal, fail } from "./io.ts";
 import type { Input, Data } from "./io.ts";
 import { validateSales } from "./validate.ts";
-import { matchSerials, serialRequests } from "./serial.ts";
+import { matchSerials, serialRequests, monthEndTemplate, serialRequestScope } from "./serial.ts";
 export { ExcelJS };
 export function style(sheet: ExcelJS.Worksheet) {
   sheet.getRow(1).eachCell((c) => {
@@ -77,7 +77,7 @@ function attributes(row: Data, attrs: string[]) {
   attrs.forEach((value, i) => (row[`GEN_ATTRIBUTE_VALUE${i + 1}`] = value));
   return row;
 }
-function build(flow: string, masters: Map<string, Data>, details: Data[], excluded: Data[] = []) {
+function build(flow: string, masters: Map<string, Data>, details: Data[], excluded: Data[] = [], options: Data = {}) {
   const wb = new ExcelJS.Workbook(),
     schema = (schemas as Record<string, Record<string, string[]>>)[flow];
   for (const [name, data] of [
@@ -85,9 +85,16 @@ function build(flow: string, masters: Map<string, Data>, details: Data[], exclud
     ["OutBound Detail", details],
   ] as [string, Data[]][]) {
     const sheet = wb.addWorksheet(name),
-      headers = schema[name];
+      headers = flow === "month_end" && options.month_end_workflow === "true" && name === "OutBound Detail" ? schema[name].map(h => h === "Pallet" ? monthEndTemplate(options).pallet : h) : schema[name];
     sheet.addRow(headers);
     for (const row of data) sheet.addRow(headers.map((h) => row[h] ?? null));
+    style(sheet);
+  }
+  const scope = options.request_scope;
+  if (scope?.section_row) {
+    const sheet = wb.addWorksheet("Request Scope");
+    sheet.addRow(["Source Sheet", "Next Table Header Row", "Later Records Not Imported", "Operator Selection"]);
+    sheet.addRow([scope.sheet,scope.section_row,scope.skipped,"First request table only"]);
     style(sheet);
   }
   if (excluded.length) {
@@ -219,18 +226,18 @@ export async function outbound(
             WH_ID: "ESKD",
             CLIENT_CODE: "SGL",
             DISPLAY_ORDER_NMBER: load,
-            LINE_NUMBER: lines.get(load),
+            LINE_NUMBER: monthEnd && monthEndTemplate(options).continuous ? details.length+1 : lines.get(load),
             DISPLAY_ITEM_NUMBER: row.item,
             QTY: 1,
             ORDER_UOM: "NOS",
-            [flow === "month_end" ? "Pallet" : "CUST_PART"]: candidate.pallet,
+            [flow === "month_end" ? monthEnd ? monthEndTemplate(options).pallet : "Pallet" : "CUST_PART"]: candidate.pallet,
           },
           candidate.attributes,
         ),
       );
     }
   }
-  return build(flow, masters, details, excluded);
+  return build(flow, masters, details, excluded, {...options, request_scope: flow === "month_end" && options.month_end_workflow === "true" ? serialRequestScope(request,flow,options) : undefined});
 }
 export async function reviewReport(
   request: Input,

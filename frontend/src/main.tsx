@@ -61,6 +61,7 @@ export type ResultRow = {
   ready?: boolean;
   actionable_reason?: string;
   issues: string[];
+  warnings?: string[];
   qty?: string;
   qty_int?: number;
   uom?: string;
@@ -100,6 +101,7 @@ type Result = {
   job_id?: string;
   flow?: string;
   file_hashes?: {request: string; inventory: string; item_master: string; load_date?: string; expand_variants?: string};
+  request_scope?: {sheet:string;section_row:number|null;skipped:number};
   request_rows: number;
   inventory_rows: number;
   item_master_rows?: number;
@@ -192,6 +194,9 @@ function PickWorkspace({
   const [inventory, setInventory] = useState<File>();
   const [itemMaster, setItemMaster] = useState<File>();
   const [loadDate, setLoadDate] = useState('');
+  const [monthEndTemplate,setMonthEndTemplate] = useState('legacy');
+  const [firstRequestTable,setFirstRequestTable] = useState(false);
+  const [bulkExclusionReason,setBulkExclusionReason] = useState('');
   const [result, setResult] = useState<Result>();
   const [decisions, setDecisions] = useState<Record<string, ResolutionDecision>>({});
   const [draftReasons, setDraftReasons] = useState<Record<string, string>>({});
@@ -251,7 +256,7 @@ function PickWorkspace({
   const sourceMetadata=requestMetadata(result?.rows || []);
   const effectiveJobId=jobId.trim() || sourceMetadata.job.value;
   const effectiveRoute=route.trim() || sourceMetadata.route.value;
-  useEffect(()=>{setRequestColumns(undefined);setJobId('');setRoute('');},[request]);
+  useEffect(()=>{setRequestColumns(undefined);setJobId('');setRoute('');setFirstRequestTable(false);},[request]);
   useEffect(()=>{
     let active=true;setAlignment(undefined);setAlignmentError('');setAlignmentBusy(false);
     if(outboundFile && allocationFile){
@@ -435,7 +440,7 @@ function PickWorkspace({
         data.append('request', request);
         data.append('inventory', inventory);
         if (flow === 'barcode') {data.append('barcode_load_id', customLoadId.trim());data.append('barcode_job_id', jobId.trim());data.append('confirm_leading_zeros', String(confirmLeadingZeros));}
-        if (isMonthEnd) {data.append('month_end_workflow','true');data.append('month_end_job_id',jobId.trim());data.append('month_end_route',route.trim());data.append('load_date',loadDate);data.append('confirm_leading_zeros',String(confirmLeadingZeros));data.append('serial_exclusions',JSON.stringify(Object.fromEntries(Object.entries(nextDecisions).filter(([,v])=>v.action==='exclude').map(([k,v])=>[k,v.reason]))));}
+        if (isMonthEnd) {data.append('month_end_template',monthEndTemplate);data.append('month_end_request_section',firstRequestTable?'first':'all');data.append('month_end_workflow','true');data.append('month_end_job_id',jobId.trim());data.append('month_end_route',route.trim());data.append('load_date',loadDate);data.append('confirm_leading_zeros',String(confirmLeadingZeros));data.append('serial_exclusions',JSON.stringify(Object.fromEntries(Object.entries(nextDecisions).filter(([,v])=>v.action==='exclude').map(([k,v])=>[k,v.reason]))));}
         if (isSalesOrder) {
           if (itemMaster) data.append('item_master', itemMaster);
           if (loadDate) data.append('load_date', loadDate);
@@ -486,6 +491,14 @@ function PickWorkspace({
     await runValidation(next, result?.file_hashes);
   }
 
+  async function excludeMissingSerials() {
+    const reason=bulkExclusionReason.trim();
+    if (!reason || !result) return;
+    const next={...decisions};
+    for (const row of result.rows) if (row.status==='not_found' && row.row_key) next[row.row_key]={action:'exclude',reason};
+    await runValidation(next,result.file_hashes);
+  }
+
   async function clearRowDecision(rowKey: string) {
     const next = {...decisions};
     delete next[rowKey];
@@ -513,7 +526,7 @@ function PickWorkspace({
         data.append('request', request);
         data.append('inventory', inventory);
         if (flow === 'barcode') {data.append('barcode_load_id', customLoadId.trim());data.append('barcode_job_id', jobId.trim());data.append('confirm_leading_zeros', String(confirmLeadingZeros));}
-        if (isMonthEnd) {data.append('month_end_workflow','true');data.append('month_end_job_id',jobId.trim());data.append('month_end_route',route.trim());data.append('load_date',loadDate);data.append('confirm_leading_zeros',String(confirmLeadingZeros));data.append('serial_exclusions',JSON.stringify(Object.fromEntries(Object.entries(decisions).filter(([,v])=>v.action==='exclude').map(([k,v])=>[k,v.reason]))));}
+        if (isMonthEnd) {data.append('month_end_template',monthEndTemplate);data.append('month_end_request_section',firstRequestTable?'first':'all');data.append('month_end_workflow','true');data.append('month_end_job_id',jobId.trim());data.append('month_end_route',route.trim());data.append('load_date',loadDate);data.append('confirm_leading_zeros',String(confirmLeadingZeros));data.append('serial_exclusions',JSON.stringify(Object.fromEntries(Object.entries(decisions).filter(([,v])=>v.action==='exclude').map(([k,v])=>[k,v.reason]))));}
         if (isSalesOrder) {
           if (itemMaster) data.append('item_master', itemMaster);
           if (loadDate) data.append('load_date', loadDate);
@@ -597,7 +610,7 @@ function PickWorkspace({
     if (finalDownload) URL.revokeObjectURL(finalDownload);
     setFinalDownload(''); setAllocationFile(undefined); setReportComplete(false);
     administration?.close();
-    setFlow(next);
+    setFlow(next);setMonthEndTemplate('legacy');setFirstRequestTable(false);setBulkExclusionReason('');
     setPickLabel(next === 'month_end' ? 'MONTH END' : 'ROUTE PICK');
     setConfirmLeadingZeros(false);setCustomLoadId('');setJobId('');setRoute('');
     setRequest(undefined);
@@ -670,7 +683,9 @@ function PickWorkspace({
           onCustom={value=>{setCustomLoad(value);resetFilesAndResolutions();}} onLoadId={value=>{setCustomLoadId(value);resetFilesAndResolutions();}}
           onDestination={value=>{setDestination(value);resetFilesAndResolutions();}} onSequence={value=>{setOutletSequence(value);resetFilesAndResolutions();}}/>
         {isMonthEnd && <div className="files">
-          <label>Load date<input type="date" value={loadDate} onChange={e=>{setLoadDate(e.target.value);resetFilesAndResolutions();}}/><small>For raw requests: first four location letters + YYMMDD + supplied route sequence. Prepared Load IDs are kept.</small></label>
+          <label>Month End template<select aria-label="Month End template" value={monthEndTemplate} onChange={e=>{setMonthEndTemplate(e.target.value);resetFilesAndResolutions();}}><option value="legacy">4-letter location codes - Pallet</option><option value="company_5">5-letter location codes - CUST_PART</option></select><small>Use the template matching your approved HighJump workbook. Existing Load IDs are kept.</small></label>
+          <label className="checkbox-label"><input type="checkbox" checked={firstRequestTable} onChange={e=>{setFirstRequestTable(e.target.checked);resetFilesAndResolutions();}}/>Use first request table only when a prepared workbook has another section below it</label>
+          <label>Load date<input aria-label="Load date" type="date" value={loadDate} onChange={e=>{setLoadDate(e.target.value);resetFilesAndResolutions();}}/><small>For raw requests: location code from the selected template + YYMMDD + supplied route sequence. Prepared Load IDs are kept.</small></label>
           <label>Job ID<input value={jobId} onChange={e=>{setJobId(e.target.value);resetFilesAndResolutions();}} placeholder="Required if missing from request"/></label>
           <label>Route<input value={route} onChange={e=>{setRoute(e.target.value);resetFilesAndResolutions();}} placeholder="Keep request route, or enter a correction"/></label>
           <label className="checkbox-label"><input type="checkbox" checked={confirmLeadingZeros} onChange={e=>{setConfirmLeadingZeros(e.target.checked);resetFilesAndResolutions();}}/>Allow a unique leading-zero serial difference for the same item</label>
@@ -728,6 +743,8 @@ function PickWorkspace({
         {isSalesOrder && <p><b>{result.backordered || 0}</b> stock shortages</p>}
         <p><b>{isSalesOrder || isMonthEnd ? (result.unresolved ?? (result.request_rows - result.ready)) : (result.request_rows - result.ready)}</b> {isSalesOrder ? `need review · ${result.excluded || 0} excluded` : 'Need review'}</p>
       </div>
+      {isMonthEnd && result.request_scope?.section_row && <WorkflowNotice title="First request table selected">{result.request_scope.skipped} later records after row {result.request_scope.section_row} in {result.request_scope.sheet} are outside this import. They are not treated as serial requests. This selection is recorded in the output.</WorkflowNotice>}
+      {isMonthEnd && step===1 && result.rows.some(r=>r.status==='not_found') && <div className="allocation-block"><h3>Missing serials</h3><p>{result.rows.filter(r=>r.status==='not_found').length} serials are absent from the inventory. Review them before excluding any rows.</p><label>Reason for excluding all missing serials<input maxLength={1000} value={bulkExclusionReason} onChange={e=>setBulkExclusionReason(e.target.value)}/></label><button type="button" disabled={busy || !bulkExclusionReason.trim()} onClick={()=>excludeMissingSerials()}>Exclude missing serials with this reason</button></div>}
       {isSalesOrder && step===1 && <LoadPlan rows={result.rows} busy={busy} overrides={routeSequences} apply={next=>runValidation({},undefined,next)}/>}
       {isSalesOrder && step===1 && <OrderReview aiAvailable={health.ai?.stock_suggestions_available} askAI={askAIStock} rows={result.rows} busy={busy} category={stockCategory} select={applySelectTuple} restore={clearRowDecision} exclude={async (key,reason)=>{await runValidation({...decisions,[key]:{action:'exclude',reason,stock_category:decisions[key]?.stock_category}},result.file_hashes);}} changeCategory={(key,category)=>runValidation({...decisions,[key]:{action:'',stock_category:category}},result.file_hashes)}/>}
       <div className={`legacy-review ${isSalesOrder?'sales-order-legacy':''}`}>
@@ -771,11 +788,12 @@ function PickWorkspace({
                 <div><small>Shared tuple stock: {row.stock_before_line} before → {row.stock_after_line} after</small></div>
               )}
               {row.issues.map(issue => <div className="review" key={issue}>{issue}</div>)}
+              {row.warnings?.map(warning=><div className="review-warning" key={warning}>{warning}</div>)}
             </td>
             <td>
               {!isSalesOrder && <>
-                {row.candidates.map(candidate => <div key={candidate.row}>{candidate.pallet} · row {candidate.row}</div>)}
-                {isMonthEnd && <><p>Load ID: <b>{row.load_id || 'Missing'}</b> � {row.outlet} � Job {row.job_id || 'Missing'}</p><label>Exclusion reason<input maxLength={1000} value={draftReasons[rowKey] || ''} onChange={e=>setDraftReasons({...draftReasons,[rowKey]:e.target.value})}/></label><button type="button" disabled={busy || !draftReasons[rowKey]?.trim()} onClick={()=>applyExcludeRow(rowKey)}>Exclude row</button></>}
+                {row.candidates.map(candidate => <div key={candidate.row}>{candidate.pallet} · row {candidate.row}<details><summary>Inventory attributes</summary>{candidate.attributes?.map((value,i)=><div key={i}><small>{['Color','Size','Style','Supplier','Plant','Client So','Client So Line','Po Cust Dec','Customer Ref Number','Item Id','Invoice Number 1'][i]}: {value}</small></div>)}</details></div>)}
+                {isMonthEnd && <><p>Load ID: <b>{row.load_id || 'Missing'}</b> · {row.outlet} · Job {row.job_id || 'Missing'}</p><label>Exclusion reason<input maxLength={1000} value={draftReasons[rowKey] || ''} onChange={e=>setDraftReasons({...draftReasons,[rowKey]:e.target.value})}/></label><button type="button" disabled={busy || !draftReasons[rowKey]?.trim()} onClick={()=>applyExcludeRow(rowKey)}>Exclude row</button></>}
                 {row.suggestions.map(suggestion => <div key={suggestion.row}>Leading-zero difference: {suggestion.serial} · {suggestion.item} · row {suggestion.row}</div>)}
               </>}
               {isSalesOrder && <>
@@ -907,12 +925,12 @@ function PickWorkspace({
             <label>Job ID<input required={sourceMetadata.job.needsInput} maxLength={100} placeholder="Enter the Job ID" value={effectiveJobId} onChange={e => setJobId(e.target.value)}/><small>{sourceMetadata.job.needsInput?'Job ID is missing or conflicting inside the request. Enter the correct value.':jobId?'Your entered Job ID will be used.':'Read from the request workbook. The filename is not used.'}</small></label>
           </>}
         </div>
-        {isSalesOrder && <div className="catalogue-setup"><h3>Check before exporting</h3><p>Job ID: <b>{effectiveJobId || 'Not set'}</b> · Route: <b>{effectiveRoute || (sourceMetadata.route.needsInput?'Not set':sourceMetadata.route.values.join(', '))}</b></p><p>Delivery: <b>{deliveryDate || 'Not set'}</b> · Arrival: <b>{arrivalDate || 'Not set'}</b> · Week: <b>{week || 'Not set'}</b></p>
+        {(isSalesOrder || isMonthEnd) && <div className="catalogue-setup"><h3>Check before exporting</h3><p>Job ID: <b>{effectiveJobId || 'Not set'}</b> · Route: <b>{effectiveRoute || (sourceMetadata.route.needsInput?'Not set':sourceMetadata.route.values.join(', '))}</b></p><p>Delivery: <b>{deliveryDate || 'Not set'}</b> · Arrival: <b>{arrivalDate || 'Not set'}</b> · Week: <b>{week || 'Not set'}</b></p>
           {arrivalDate && Math.abs(Date.now()-Date.parse(arrivalDate))/86400000>366 && <p className="review-warning">Arrival date is more than a year from today. Check that this is not an old template value.</p>}
           {result.rows.some(r=>r.job_id && jobId && r.job_id!==jobId) && <p className="review-warning">The Job ID entered here differs from the request. Your entered value will be used.</p>}
           <label className="checkbox-label"><input required type="checkbox" checked={detailsConfirmed} onChange={e=>setDetailsConfirmed(e.target.checked)}/>I confirm the Job ID, route and dates for this order</label></div>}
         <div className="export-buttons">
-          <button type="submit" disabled={!canExport || (isSalesOrder && !detailsConfirmed)}>{busy ? 'Processing…' : 'Download HighJump Excel'}</button>
+          <button type="submit" disabled={!canExport || ((isSalesOrder || isMonthEnd) && !detailsConfirmed)}>{busy ? 'Processing…' : 'Download HighJump Excel'}</button>
           {hasFinalPick && outboundFile && <button type="button" className="btn-secondary" onClick={() => setStep(3)}>Load released? Add allocation</button>}
           {isSalesOrder && (
             <button type="button" className="btn-secondary" disabled={busy} onClick={downloadReviewReport}>

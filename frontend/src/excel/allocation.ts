@@ -1,5 +1,6 @@
 import { sheetRecords, table, text, whole, isISODate } from "./io.ts";
 import type { Input, Data } from "./io.ts";
+import {monthEndPallets,checkMonthEndHU} from "./monthEndAllocation.ts";
 export const identityKeys = [
   "pick id",
   "work q id",
@@ -50,6 +51,7 @@ export function metadata(input: Input): Data {
   };
 }
 export function reviewAllocation(outbound: Input, allocation: Input, options: Data = {}): Data {
+  const pallets = options.pick_flow === "month_end" ? monthEndPallets(outbound) : null;
   const meta = metadata(outbound),
     demand = new Map<string, number>(),
     pairs = new Map<string, string[]>();
@@ -135,6 +137,8 @@ export function reviewAllocation(outbound: Input, allocation: Input, options: Da
         `Missing Pick ID or pick location for ${item}.`,
         source,
       );
+    const palletIssue=pallets ? checkMonthEndHU(pallets,key,r,qty) : "";
+    if (palletIssue) {issue("blocking","pallet",palletIssue,source);continue;}
     totals.set(key, (totals.get(key) || 0) + qty);
   }
   for (const [key, ordered] of demand) {

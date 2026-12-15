@@ -71,7 +71,7 @@ function FileTile({
               </span>
             </>
           ) : (
-            <span>Excel · XLSX / XLSM</span>
+            <span>Excel · XLS / XLSX / XLSM</span>
           )}
         </div>
         <label className="file-pick-action" htmlFor={id}>
@@ -85,7 +85,7 @@ function FileTile({
             id={id}
             aria-label={title}
             type="file"
-            accept=".xlsx,.xlsm"
+            accept=".xls,.xlsx,.xlsm"
             required={!file}
             onChange={(event) => {
               const next = event.currentTarget.files?.[0];
