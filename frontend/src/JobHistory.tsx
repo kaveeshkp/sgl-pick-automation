@@ -1,4 +1,5 @@
 import React, {useEffect, useState} from 'react';
+import {formatTimestamp} from './dateUtils';
 import {historyKey, readSaved, type JobHistoryEntry, type JobFileRole} from './jobStorage';
 
 const labels: Record<JobFileRole, string> = {request:'Customer request', inventory:'Inventory', master:'Item Master', outbound:'HighJump file', allocation:'Allocation', final:'Final pick'};
@@ -33,7 +34,7 @@ export function JobHistory({owner, revision, busy, resume}: {owner:string; revis
     {error && <p role="alert" className="review-warning">{error}</p>}
     {loading ? <p role="status">Loading saved jobs…</p> : !jobs.length ? <p>No saved jobs yet. Your next generated HighJump or final pick file will appear here.</p> :
       <div className="history-list">{jobs.map(job=><article key={job.id} className="history-job">
-        <div className="history-job-heading"><div><strong>{job.jobId ? `Job ${job.jobId}` : job.files.outbound?.name}</strong><p>{job.route || 'Route not recorded'} · {new Date(job.updatedAt).toLocaleString()}</p></div><span className="file-badge">{job.status==='final'?'Final pick saved':'HighJump file saved'}</span></div>
+        <div className="history-job-heading"><div><strong>{job.jobId ? `Job ${job.jobId}` : job.files.outbound?.name}</strong><p>{job.route || 'Route not recorded'} · {formatTimestamp(job.updatedAt)}</p></div><span className="file-badge">{job.status==='final'?'Final pick saved':'HighJump file saved'}</span></div>
         <div className="history-files">{(Object.keys(job.files) as JobFileRole[]).map(role=><button key={role} type="button" disabled={busy} className="btn-secondary" title={job.files[role]!.name} onClick={()=>void download(job,role)}>{labels[role]} ↓</button>)}</div>
         <button type="button" disabled={busy} className="text-button" onClick={()=>void restore(job)}>{job.status==='final'?'Open saved final pick':'Continue with allocation'} →</button>
       </article>)}</div>}

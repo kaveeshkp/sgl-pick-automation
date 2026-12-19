@@ -33,7 +33,9 @@ export function matchesStatus(job:DraftSummary,status:StatusFilter){const actual
 export function filteredJobs(jobs:DraftSummary[],filters:{query:string;flow:string;route:string;status:StatusFilter;from:string;to:string;sort:string}) {
   const q=filters.query.trim().toLowerCase();
   return jobs.filter(job=>{
-    const date=new Date(job.updatedAt),localDate=`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+    // Filter against the same calendar day shown in the board's timestamp.
+    const date=new Date(job.updatedAt),parts=Number.isFinite(date.getTime())?new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Colombo'}).formatToParts(date):[];
+    const localDate=['year','month','day'].map(type=>parts.find(part=>part.type===type)?.value||'').join('-');
     return (!q||[job.jobId,job.route,flowNames[job.flow],...Object.values(job.files).map(f=>f?.name||'')].join(' ').toLowerCase().includes(q))&&
       (filters.flow==='all'||job.flow===filters.flow)&&(filters.route==='all'||(filters.route==='__none'?!job.route:job.route===filters.route))&&matchesStatus(job,filters.status)&&
       (!filters.from||localDate>=filters.from)&&(!filters.to||localDate<=filters.to);

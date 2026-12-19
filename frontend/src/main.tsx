@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import {NativeAuth, type AdminSection} from './NativeAuth';
-import {isoWeekFromDate} from './dateUtils';
+import {isoWeekFromDate,formatOrderDate} from './dateUtils';
 import {requestMetadata} from './requestMetadata';
 import {BrowserExcel} from './browserExcel';
 import './style.css';
@@ -15,6 +15,8 @@ import { Barcode } from '@phosphor-icons/react/dist/csr/Barcode';
 import { CalendarBlank } from '@phosphor-icons/react/dist/csr/CalendarBlank';
 import { UsersThree } from '@phosphor-icons/react/dist/csr/UsersThree';
 import { Database } from '@phosphor-icons/react/dist/csr/Database';
+import { List } from '@phosphor-icons/react/dist/csr/List';
+import { X } from '@phosphor-icons/react/dist/csr/X';
 import {readSaved,saveJobHistory, type JobHistoryEntry} from './jobStorage';
 import {JobHistory} from './JobHistory';
 import {WorkspaceControls} from './WorkspaceControls';
@@ -195,6 +197,14 @@ function PickWorkspace({
 }) {
   const [flow, setFlow] = useState('sales_order');
   const [operationsOpen,setOperationsOpen]=useState(false);
+  const [navigationOpen,setNavigationOpen]=useState(false);
+  const navigationToggle=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{
+    if(!navigationOpen)return;
+    const close=(event:KeyboardEvent)=>{if(event.key==='Escape'){setNavigationOpen(false);navigationToggle.current?.focus();}};
+    window.addEventListener('keydown',close);
+    return()=>window.removeEventListener('keydown',close);
+  },[navigationOpen]);
   const [step, setStep] = useState(0);
   const [finalDownload, setFinalDownload] = useState('');
   const [health, setHealth] = useState<HealthStatus>({});
@@ -700,7 +710,11 @@ function PickWorkspace({
     resetFilesAndResolutions();setSearch('');setIssuesOnly(false);setReviewFilter('all');setFeedback('New job started.');
     }finally{setBusy(false);}
   }
-  function changeFlow(next:string){void startNewJob(next).catch(e=>setStorageNotice(e instanceof Error?e.message:'Could not save the current job.'));}
+  function changeFlow(next:string){
+    setNavigationOpen(false);
+    if(next===flow){administration?.close();setOperationsOpen(false);return;}
+    void startNewJob(next).catch(e=>setStorageNotice(e instanceof Error?e.message:'Could not save the current job.'));
+  }
   async function resumeWorkspaceJob(id:string){
     setProcessingMessage('Opening the saved job and checking its files.');
     setRestoring(true);setBusy(true);
@@ -740,6 +754,7 @@ function PickWorkspace({
   }
 
   async function openOperations(){
+    setNavigationOpen(false);
     setBusy(true);setProcessingMessage('Saving your current work before opening the operations board.');
     try{await workspace.flush();administration?.close();setOperationsOpen(true);}catch(e){setStorageNotice(e instanceof Error?e.message:'Could not save the current workspace.');}finally{setBusy(false);}
   }
@@ -752,22 +767,23 @@ function PickWorkspace({
     : false;
 
   const stepNames = ['Add files', 'Check items', 'HighJump file', 'Add allocation', 'Final pick'];
+  const navigationTitle=administration?.active?'User management':operationsOpen?'Operations board':flowTitles[flow];
 
   return <div className={`app-shell ${isSalesOrder?'sales-order-workspace':'serial-workspace'}`}>
     <header className="global-header">
-      <div className="global-brand"><img className="efl-header-logo" src="/efl-logo.png" alt="EFL"/>EFL Operations <span>SGL · Order preparation workspace</span></div>
+      <div className="global-brand"><button ref={navigationToggle} type="button" className="navigation-toggle" aria-label={navigationOpen?'Close navigation':'Open navigation'} aria-expanded={navigationOpen} aria-controls="workspace-navigation" onClick={()=>setNavigationOpen(open=>!open)}>{navigationOpen?<X size={20}/>:<List size={20}/>}</button><img className="efl-header-logo" src="/efl-logo.png" alt="EFL"/>EFL Operations <span>SGL · {navigationTitle}</span></div>
       <div className="auth-status"><span>{new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Colombo'}).format(new Date())}</span>{accountControls}</div>
     </header>
-    <aside className="sidebar">
+    <aside id="workspace-navigation" className={`sidebar ${navigationOpen?'navigation-open':''}`} aria-label="Workspace navigation">
     <div className="brand"><img className="efl-sidebar-logo" src="/efl-logo.png" alt="EFL"/><small>SGL · OPERATIONS WORKSPACE</small></div>
-    <p className="nav-caption">OPERATIONS</p><nav aria-label="Operations"><button disabled={busy} className={!administration?.active&&operationsOpen?'active':''} onClick={()=>openOperations()}><Database size={22} aria-hidden="true"/><span>Operations board</span></button></nav>
+    <p className="nav-caption">OPERATIONS</p><nav aria-label="Operations"><button type="button" disabled={busy} aria-current={!administration?.active&&operationsOpen?'page':undefined} className={!administration?.active&&operationsOpen?'active':''} onClick={()=>openOperations()}><Database size={22} aria-hidden="true"/><span>Operations board</span></button></nav>
     <p className="nav-caption">PICK PREPARATION</p>
     <nav aria-label="Pick types">
-      <button disabled={busy} className={!administration?.active && !operationsOpen && flow === 'sales_order' ? 'active' : ''} onClick={() => changeFlow('sales_order')}><Stack size={22} aria-hidden="true"/><span>Sales Orders</span></button>
-      <button disabled={busy} className={!administration?.active && !operationsOpen && flow === 'barcode' ? 'active' : ''} onClick={() => changeFlow('barcode')}><Barcode size={22} aria-hidden="true"/><span>Barcode Pick</span></button>
-      <button disabled={busy} className={!administration?.active && !operationsOpen && flow === 'month_end' ? 'active' : ''} onClick={() => changeFlow('month_end')}><CalendarBlank size={22} aria-hidden="true"/><span>Month End Pick</span></button>
+      <button type="button" disabled={busy} aria-current={!administration?.active&&!operationsOpen&&flow==='sales_order'?'page':undefined} className={!administration?.active && !operationsOpen && flow === 'sales_order' ? 'active' : ''} onClick={() => changeFlow('sales_order')}><Stack size={22} aria-hidden="true"/><span>Sales Orders</span></button>
+      <button type="button" disabled={busy} aria-current={!administration?.active&&!operationsOpen&&flow==='barcode'?'page':undefined} className={!administration?.active && !operationsOpen && flow === 'barcode' ? 'active' : ''} onClick={() => changeFlow('barcode')}><Barcode size={22} aria-hidden="true"/><span>Barcode Pick</span></button>
+      <button type="button" disabled={busy} aria-current={!administration?.active&&!operationsOpen&&flow==='month_end'?'page':undefined} className={!administration?.active && !operationsOpen && flow === 'month_end' ? 'active' : ''} onClick={() => changeFlow('month_end')}><CalendarBlank size={22} aria-hidden="true"/><span>Month End Pick</span></button>
     </nav>
-    {administration && <><p className="nav-caption admin-nav-caption">ADMINISTRATION</p><nav aria-label="Administration"><button disabled={busy} className={administration.active?'active':''} aria-label="User management" aria-current={administration.active?'page':undefined} onClick={administration.open}><UsersThree size={22} aria-hidden="true"/><span>User management</span></button></nav></>}
+    {administration && <><p className="nav-caption admin-nav-caption">ADMINISTRATION</p><nav aria-label="Administration"><button type="button" disabled={busy} className={administration.active?'active':''} aria-label="User management" aria-current={administration.active?'page':undefined} onClick={()=>{setNavigationOpen(false);administration.open();}}><UsersThree size={22} aria-hidden="true"/><span>User management</span></button></nav></>}
     <div className="sidebar-note">
       <Database size={25} weight="duotone" aria-hidden="true"/><strong>Browser processing</strong>
       <p>Files stay in your browser.</p>
@@ -858,14 +874,14 @@ function PickWorkspace({
           <p><b>{alignment.requested_units}</b> ordered units · <b>{alignment.allocated_units}</b> allocated units</p>
           {alignment.other_loads_ignored>0 && <p>{alignment.other_loads_ignored} other loads in the report are ignored.</p>}
           {!alignment.issues.some(i=>i.code!=='metadata') && <p>Item quantities match. No allocation differences found.</p>}
-          {alignment.issues.filter(i=>i.code!=='metadata').map((issue,index)=><p className="review-warning" key={index}><b>{issue.level==='blocking'?'Fix required':'Review'}:</b> {issue.message}<br/><small>{issue.source}</small></p>)}
-          <small>{alignment.note}</small><div className="desk-table-scroll"><table className="desk-table"><thead><tr><th>Load ID</th><th>Item</th><th>Ordered</th><th>Allocated</th><th>Difference</th></tr></thead><tbody>{alignment.rows?.map((row,i)=><tr key={i} className={row.ordered!==row.allocated?'desk-difference':''}><td>{row.load_id}</td><td>{row.item}</td><td>{row.ordered}</td><td>{row.allocated}</td><td>{row.allocated-row.ordered}</td></tr>)}</tbody></table></div></div>}
+          {alignment.issues.filter(i=>i.code!=='metadata').map((issue,index)=><p className={`review-warning issue-${issue.level==='blocking'?'blocking':'warning'}`} key={index}><b>{issue.level==='blocking'?'Fix required':'Review'}:</b> {issue.message}<br/><small>{issue.source}</small></p>)}
+          <small>{alignment.note}</small><div className="desk-table-scroll"><table className="desk-table"><thead><tr><th>Load ID</th><th>Item</th><th className="quantity-cell">Ordered</th><th className="quantity-cell">Allocated</th><th className="quantity-cell">Difference</th></tr></thead><tbody>{alignment.rows?.map((row,i)=><tr key={i} className={row.ordered!==row.allocated?'desk-difference':''}><td>{row.load_id}</td><td>{row.item}</td><td className="quantity-cell">{row.ordered}</td><td className="quantity-cell">{row.allocated}</td><td className="quantity-cell">{row.allocated-row.ordered}</td></tr>)}</tbody></table></div></div>}
         <div className="allocation-finish"><label className="checkbox-label"><input type="checkbox" required disabled={!allocationFile || !alignment || alignmentBusy} checked={reportComplete} onChange={e => setReportComplete(e.target.checked)}/>This allocation report is complete for the released job</label>
         <p className="automatic-note">{isSalesOrder ? 'Summary, QR codes and stickers are created together. Sticker numbering restarts for each load.' : 'Serial picks include Summary and QR codes.'}</p>
         <button disabled={!outboundFile || !allocationFile || !reportComplete || !outboundMetadata || !metadataConfirmed || !alignment || alignment.blocking>0 || alignmentBusy || (isSalesOrder && outboundMetadata.needs_outlet_sequence && !stickerSequence)}>{busy?'Creating final pick…':'Create final pick'}</button></div>
       </fieldset></form>
     </section>}
-    {step===4&&finalDownload&&<section className="desk-final"><div className="section-heading"><div><div className="eyebrow">STEP 05 · COMPLETE</div><h2>Your final pick is ready</h2><p>Final workbook created and retained on this browser.</p></div></div><div className="desk-final-layout"><WorkbookView file={finalWorkbook}/><aside className="desk-inspector"><h3>Job details</h3><dl className="desk-facts"><div><dt>Job</dt><dd>{correctedJob||outboundMetadata?.job_ids.join(', ')||effectiveJobId||'Read workbook'}</dd></div><div><dt>Process</dt><dd>{flowTitles[flow]}</dd></div><div><dt>Arrival</dt><dd>{correctedArrival||outboundMetadata?.arrival_dates.join(', ')||arrivalDate||'Read workbook'}</dd></div></dl><p>{isSalesOrder?'Summary, QR codes and one route sticker for every allocated unit.':'Summary and QR codes. Serial picks do not include route stickers.'}</p><details className="desk-final-files"><summary>Current files</summary>{([['Customer request',request],['Inventory report',inventory],['Item Master',itemMaster],['HighJump file',outboundFile],['Allocation report',allocationFile],['Final pick',finalWorkbook]] as [string,File|undefined][]).filter(([,file])=>!!file).map(([label,file])=><button key={label} type="button" className="text-button" aria-label={`Download ${label}`} onClick={()=>{if(file)triggerBrowserDownload(URL.createObjectURL(file),file.name,true);}}><strong>{label}</strong><small>{file?.name}</small></button>)}</details><details><summary>Activity</summary><p>View the saved file changes and review history on Operations board.</p><button type="button" className="btn-secondary" onClick={()=>void openOperations()}>View saved job history</button></details><button type="button" onClick={()=>triggerBrowserDownload(finalDownload,'SGL_final_pick.xlsx')}>Download final pick Excel</button></aside></div><div className="desk-action-bar"><button type="button" className="btn-secondary" onClick={()=>setStep(3)}>Back to allocation</button><button type="button" className="btn-secondary" onClick={()=>void openOperations()}>Return to Operations board</button></div></section>}
+    {step===4&&finalDownload&&<section className="desk-final"><div className="section-heading"><div><div className="eyebrow">STEP 05 · COMPLETE</div><h2>Your final pick is ready</h2><p>Final workbook created and retained on this browser.</p></div></div><div className="desk-final-layout"><WorkbookView file={finalWorkbook}/><aside className="desk-inspector"><h3>Job details</h3><dl className="desk-facts"><div><dt>Job</dt><dd>{correctedJob||outboundMetadata?.job_ids.join(', ')||effectiveJobId||'Read workbook'}</dd></div><div><dt>Process</dt><dd>{flowTitles[flow]}</dd></div><div><dt>Arrival</dt><dd>{correctedArrival?formatOrderDate(correctedArrival):outboundMetadata?.arrival_dates.length?outboundMetadata.arrival_dates.map(formatOrderDate).join(', '):arrivalDate?formatOrderDate(arrivalDate):'Read workbook'}</dd></div></dl><p>{isSalesOrder?'Summary, QR codes and one route sticker for every allocated unit.':'Summary and QR codes. Serial picks do not include route stickers.'}</p><details className="desk-final-files"><summary>Current files</summary>{([['Customer request',request],['Inventory report',inventory],['Item Master',itemMaster],['HighJump file',outboundFile],['Allocation report',allocationFile],['Final pick',finalWorkbook]] as [string,File|undefined][]).filter(([,file])=>!!file).map(([label,file])=><button key={label} type="button" className="text-button" aria-label={`Download ${label}`} onClick={()=>{if(file)triggerBrowserDownload(URL.createObjectURL(file),file.name,true);}}><strong>{label}</strong><small>{file?.name}</small></button>)}</details><details><summary>Activity</summary><p>View the saved file changes and review history on Operations board.</p><button type="button" className="btn-secondary" onClick={()=>void openOperations()}>View saved job history</button></details><button type="button" onClick={()=>triggerBrowserDownload(finalDownload,'SGL_final_pick.xlsx')}>Download final pick Excel</button></aside></div><div className="desk-action-bar"><button type="button" className="btn-secondary" onClick={()=>setStep(3)}>Back to allocation</button><button type="button" className="btn-secondary" onClick={()=>void openOperations()}>Return to Operations board</button></div></section>}
     {error && <p role="alert" className="error">{error}</p>}
 
     {result && <section hidden={step !== 1 && step !== 2} className={step === 2 ? 'export-stage' : 'review-stage'} aria-live="polite">

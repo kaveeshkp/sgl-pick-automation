@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {formatSavedTime} from './dateUtils';
 import {listWorkspaceDrafts,saveWorkspaceDraft,type WorkspaceDraft} from './workspaceStorage';
 import type {JobFileRole} from './jobStorage';
 export function useWorkspaceDraft<T>(owner:string,draft:WorkspaceDraft<T>,files:Partial<Record<JobFileRole,File>>,enabled:boolean,hasWork:boolean) {
@@ -15,7 +16,7 @@ export function useWorkspaceDraft<T>(owner:string,draft:WorkspaceDraft<T>,files:
     if(mounted.current)setStatus('Saving on this browser…');
     try{
       await saveWorkspaceDraft(owner,{...current.draft,revision:rev},current.files);
-      if(mounted.current){setRevision(v=>v+1);if(latest.current.draft.id===current.draft.id&&counter.current===rev)setStatus(`Saved on this browser at ${new Date().toLocaleTimeString()}`);}
+      if(mounted.current){setRevision(v=>v+1);if(latest.current.draft.id===current.draft.id&&counter.current===rev)setStatus(`Saved on this browser at ${formatSavedTime(new Date().toISOString())}`);}
     }catch(e){if(mounted.current)setStatus('Not saved. Browser storage may be full; keep your original and downloaded files.');throw e;}
   }
   const flushRef=useRef(flush);flushRef.current=flush;

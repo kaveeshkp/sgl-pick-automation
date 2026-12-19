@@ -32,6 +32,9 @@ test('board search and filters use actual job metadata, file names and saved dat
  assert.deepEqual(filteredJobs([a,b],{...filters,query:'JANUARY'}).map(j=>j.id),['17564']);
  assert.equal(filteredJobs([a,b],{...filters,flow:'barcode',route:'NORTH',status:'waiting_allocation'}).length,1);
  assert.equal(filteredJobs([a,b],{...filters,from:'2026-12-15',to:'2026-12-17'}).length,1);
+ const afterMidnight={...a,updatedAt:'2026-12-31T20:00:00Z'};
+ assert.equal(filteredJobs([afterMidnight],{...filters,from:'2027-01-01',to:'2027-01-01'}).length,1);
+ assert.equal(filteredJobs([afterMidnight],{...filters,from:'2026-12-31',to:'2026-12-31'}).length,0);
 });
 test('local activity records meaningful file and review changes without claiming external release',()=>{
  const original=job('1',{request:file('a.xlsx')},{result:{request_rows:1,rows:[{status:'matched',qty:1}],unresolved:0}});

@@ -1,4 +1,5 @@
 import {useEffect,useState,useRef} from 'react';
+import {formatTimestamp} from './dateUtils';
 import {listWorkspaceDrafts,listWorkspaceTemplates,saveWorkspaceTemplate,type DraftSummary,type PickFlow,type TemplateSettings,type WorkspaceTemplate} from './workspaceStorage';
 const names:Record<PickFlow,string>={sales_order:'Sales Order',barcode:'Barcode',month_end:'Month End'};
 const steps=['Add files','Check items','HighJump file','Add allocation','Final pick'];
@@ -19,7 +20,7 @@ export function WorkspaceControls({owner,flow,busy,revision,currentId,saveStatus
     {error&&<p role="alert" className="review-warning">{error}</p>}
     {notice&&<p role="status">{notice}</p>}
     <details ref={jobsPanel} className="workspace-saved"><summary>Continue a saved job ({jobs.length})</summary><p>The last 10 jobs are saved on this browser for your account. Clearing browser data removes them.</p>
-      {!jobs.length?<p>No saved jobs yet. Your work will save automatically after you add files or job details.</p>:<div className="workspace-job-list">{jobs.map(job=><article key={job.id}><div><strong>{job.jobId?`Job ${job.jobId}`:job.files.request?.name||job.files.outbound?.name||'Untitled job'}</strong><p>{names[job.flow]} · {job.route||'No route'} · {steps[job.step]} · {new Date(job.updatedAt).toLocaleString()}</p></div><button type="button" disabled={busy||working||job.id===currentId} onClick={()=>run(async()=>{await resume(job.id);closePanels();})}>{job.id===currentId?'Current job':'Continue job'}</button></article>)}</div>}
+      {!jobs.length?<p>No saved jobs yet. Your work will save automatically after you add files or job details.</p>:<div className="workspace-job-list">{jobs.map(job=><article key={job.id}><div><strong>{job.jobId?`Job ${job.jobId}`:job.files.request?.name||job.files.outbound?.name||'Untitled job'}</strong><p>{names[job.flow]} · {job.route||'No route'} · {steps[job.step]} · {formatTimestamp(job.updatedAt)}</p></div><button type="button" disabled={busy||working||job.id===currentId} onClick={()=>run(async()=>{await resume(job.id);closePanels();})}>{job.id===currentId?'Current job':'Continue job'}</button></article>)}</div>}
     </details>
     <details ref={templatesPanel} className="workspace-template"><summary>Reusable templates ({available.length})</summary><p>Keep column mappings, route and workflow settings. Dates, Job IDs, files and review decisions are entered for each job.</p>
       <div className="workspace-template-fields"><label>Saved template<select aria-label="Saved template" value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Choose a template</option>{available.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label><button type="button" disabled={busy||working||!chosen} onClick={()=>chosen&&run(async()=>{await applyTemplate(chosen);closePanels();})}>Apply template</button>

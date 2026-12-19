@@ -11,7 +11,13 @@ The approved dark liquid-glass layout is shared by Sales Order, Barcode and Mont
 
 Open **Saved work & files** below the page title for saved jobs, reusable templates and the generated-file archive. **Issues report** in the review toolbar opens the complete current issue list; Issues Excel remains downloadable. Load/outlet sequencing is available under its review disclosure.
 
+Navigation marks the active page and shows its name in the desktop header. Selecting the current pick type keeps the job and its current step, including when returning from Operations board or Administration. Starting another job remains available under **Saved work & files**. Selecting a different pick type saves the current work before opening a new job. On screens up to 800px wide, use **Open navigation** in the header; selecting a destination or pressing Escape closes the menu. Escape returns focus to its toggle. Run `node tests/navigation-browser.cjs` against the local preview to check these interactions.
+
 On narrow screens the inspector follows the table; long tables scroll within their own region. All source files and generated workbook bytes are preserved. The redesign does not introduce team storage, approvals, shipment dispatch tracking or arbitrary serial reassignment.
+
+Readability refinements retain the approved font sizes and desktop zoom. The shell and navigation retain liquid glass; data tables, inputs and inspectors use steadier surfaces with clearer secondary text. Detected request metadata is grouped by field and labelled as source values or calculated values. Active table rows and filters use a pale selection treatment, while blocking issues use red, warnings use amber and ready states use green, with text labels retained. The Issues report expands in normal page flow above review controls; it does not cover the selected-item inspector. Its list scrolls independently, and the review footer follows normal flow on small screens.
+
+Display dates use an unambiguous `02 Dec 2026` format. Saved times and activity use 24-hour Sri Lanka time with an explicit `UTC+05:30` label. Operations-board date filters use that same timezone. Native date inputs and workbook values remain unchanged. Final-ready guidance means the workbook is ready; dispatch remains external.
 
 ## Verification
 
