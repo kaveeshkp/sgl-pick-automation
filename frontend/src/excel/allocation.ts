@@ -51,7 +51,8 @@ export function metadata(input: Input): Data {
   };
 }
 export function reviewAllocation(outbound: Input, allocation: Input, options: Data = {}): Data {
-  const pallets = options.pick_flow === "month_end" ? monthEndPallets(outbound) : null;
+  const serialPick=['month_end','barcode'].includes(options.pick_flow);
+  const pallets = serialPick ? monthEndPallets(outbound) : null;
   const meta = metadata(outbound),
     demand = new Map<string, number>(),
     pairs = new Map<string, string[]>();
@@ -66,6 +67,7 @@ export function reviewAllocation(outbound: Input, allocation: Input, options: Da
   }
   const loads = new Set(meta.loads),
     totals = new Map<string, number>(),
+    sources = new Map<string, Data[]>(),
     seen = new Set<string>(),
     issues: Data[] = [],
     foreign = new Set<string>();
@@ -86,6 +88,8 @@ export function reviewAllocation(outbound: Input, allocation: Input, options: Da
   ]);
   if (options.pick_flow === "month_end" && !records.some(record => loads.has(text(record.values["load id"]))))
     issue("blocking", "wrong_report", "This allocation report contains none of the Month End Load IDs. Add the report for this job.", "Allocation report");
+  if(options.pick_flow==='barcode'&&!records.some(record=>loads.has(text(record.values['load id']))))
+    issue('blocking','wrong_report','This allocation report contains none of the Barcode Load IDs. Add the report for this job.','Allocation report');
   for (const record of records) {
     const r = record.values,
       load = text(r["load id"]);
@@ -140,6 +144,10 @@ export function reviewAllocation(outbound: Input, allocation: Input, options: Da
     const palletIssue=pallets ? checkMonthEndHU(pallets,key,r,qty) : "";
     if (palletIssue) {issue("blocking","pallet",palletIssue,source);continue;}
     totals.set(key, (totals.get(key) || 0) + qty);
+    if(options.include_rows==='true'){
+      if(!sources.has(key))sources.set(key,[]);
+      sources.get(key)!.push({pick_id:text(r['pick id']),hu:text(r['hu id']),location:text(r['pick location']),qty,source});
+    }
   }
   for (const [key, ordered] of demand) {
     const actual = totals.get(key) || 0,
@@ -160,6 +168,7 @@ export function reviewAllocation(outbound: Input, allocation: Input, options: Da
       );
   }
   return {
+    ...(options.include_rows==='true'?{rows:[...demand].map(([key,ordered])=>({load_id:pairs.get(key)![0],item:pairs.get(key)![1],ordered,allocated:totals.get(key)||0,sources:sources.get(key)||[]}))}:{}),
     issues,
     blocking: issues.filter((i) => i.level === "blocking").length,
     requested_units: [...demand.values()].reduce((a, b) => a + b, 0),

@@ -25,6 +25,7 @@ async function access<T>(key: string, value?: unknown, write = false): Promise<T
 
 export type JobFileRole = 'request' | 'inventory' | 'master' | 'outbound' | 'allocation' | 'final';
 export type JobHistoryEntry = {
+  flow?: 'sales_order' | 'barcode' | 'month_end';
   id: string; jobId: string; route: string; createdAt: string; updatedAt: string;
   status: 'outbound' | 'final'; files: Partial<Record<JobFileRole, {key: string; name: string; size: number}>>;
 };
@@ -32,14 +33,14 @@ export const historyKey = (owner: string) => `job-history:${owner}`;
 
 // File content is stored once per operator, even when several jobs use the same inventory.
 // History and its files commit together; a failed quota write leaves the old history intact.
-export async function saveJobHistory(owner: string, info: {jobId: string; route: string},
+export async function saveJobHistory(owner: string, info: {jobId: string; route: string; flow?:'sales_order'|'barcode'|'month_end'},
   files: Partial<Record<JobFileRole, File>> & {outbound: File}): Promise<void> {
   const hashed = await Promise.all(Object.entries(files).filter(([, file]) => !!file).map(async ([role, file]) => {
     const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
     const hash = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('');
     return {role: role as JobFileRole, file, hash, key: `job-file:${owner}:${hash}`};
   }));
-  const id = hashed.find(f => f.role === 'outbound')!.hash;
+  const id = `${info.flow||'sales_order'}:${hashed.find(f => f.role === 'outbound')!.hash}`;
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open('sgl-workspace', 1);
     req.onupgradeneeded = () => req.result.createObjectStore('saved');
@@ -54,7 +55,7 @@ export async function saveJobHistory(owner: string, info: {jobId: string; route:
         const previous: JobHistoryEntry[] = get.result || [];
         const existing = previous.find(j => j.id === id);
         const now = new Date().toISOString();
-        const entry: JobHistoryEntry = {id, jobId: info.jobId || existing?.jobId || '', route: info.route || existing?.route || '',
+        const entry: JobHistoryEntry = {id, flow:info.flow||existing?.flow||'sales_order', jobId: info.jobId || existing?.jobId || '', route: info.route || existing?.route || '',
           createdAt: existing?.createdAt || now, updatedAt: now, status: files.final ? 'final' : existing?.status || 'outbound', files: {...existing?.files}};
         for (const f of hashed) {
           entry.files[f.role] = {key: f.key, name: f.file.name, size: f.file.size};

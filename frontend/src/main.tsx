@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import {NativeAuth, type AdminSection} from './NativeAuth';
 import {isoWeekFromDate} from './dateUtils';
@@ -7,15 +7,31 @@ import {BrowserExcel} from './browserExcel';
 import './style.css';
 import './graphite.css';
 import './density.css';
+import './workspace.css';
+import './operations.css';
 import {SourceFiles} from './SourceFiles';
 import { Stack } from '@phosphor-icons/react/dist/csr/Stack';
 import { Barcode } from '@phosphor-icons/react/dist/csr/Barcode';
 import { CalendarBlank } from '@phosphor-icons/react/dist/csr/CalendarBlank';
 import { UsersThree } from '@phosphor-icons/react/dist/csr/UsersThree';
 import { Database } from '@phosphor-icons/react/dist/csr/Database';
-import {readSaved, writeSaved, saveJobHistory, type JobHistoryEntry} from './jobStorage';
+import {readSaved,saveJobHistory, type JobHistoryEntry} from './jobStorage';
 import {JobHistory} from './JobHistory';
+import {WorkspaceControls} from './WorkspaceControls';
+import {OperationsBoard} from './OperationsBoard';
+import {useWorkspaceDraft} from './useWorkspaceDraft';
+import {loadWorkspaceDraft,listWorkspaceDrafts,saveWorkspaceDraft,type PickFlow,type WorkspaceTemplate} from './workspaceStorage';
+import {matchesReviewFilter,needsAttention,type ReviewFilter} from './reviewFilters';
 import {OrderReview} from './OrderReview';
+import {SerialReview} from './SerialReview';
+import {WorkbookView} from './WorkbookView';
+import {DetectedOrder} from './DetectedOrder';
+import type {DetectedFields} from './detectedFields';
+import {autofillPlan,clearAutofill,type AutoValues} from './autofillPlan';
+import './desk.css';
+import {FileChecks} from './FileChecks';
+import {IssuesPanel} from './IssuesPanel';
+import {collectIssues} from './issueGuidance';
 import {LoadPlan} from './LoadPlan';
 import {AllocationFiles} from './AllocationFiles';
 import {WorkflowNotice, FileStatus} from './WorkflowNotice';
@@ -178,17 +194,28 @@ function PickWorkspace({
   administration?: AdminSection;
 }) {
   const [flow, setFlow] = useState('sales_order');
+  const [operationsOpen,setOperationsOpen]=useState(false);
   const [step, setStep] = useState(0);
   const [finalDownload, setFinalDownload] = useState('');
   const [health, setHealth] = useState<HealthStatus>({});
   const [healthLoaded, setHealthLoaded] = useState(false);
   const browserEngine=useRef<BrowserExcel|null>(null);
   useEffect(()=>()=>{browserEngine.current?.dispose();browserEngine.current=null;},[]);
+  const restoredRequestRef=useRef<File|undefined>(undefined);
+  const restoredColumnsRef=useRef<ColumnMapping|undefined>(undefined);
+  const restoredOutboundRef=useRef<File|undefined>(undefined);
+  const [draftId,setDraftId]=useState<string>(()=>crypto.randomUUID());
+  const workspaceMenuRef=useRef<HTMLDetailsElement>(null);
+  useEffect(()=>{if(workspaceMenuRef.current)workspaceMenuRef.current.open=false;},[step,draftId]);
+  const [restoring,setRestoring]=useState(false);
+  const [finalWorkbook,setFinalWorkbook]=useState<File>();
+  const [reviewFilter,setReviewFilter]=useState<ReviewFilter>('all');
   const [request, setRequest] = useState<File>();
   const [requestColumns,setRequestColumns]=useState<ColumnMapping>();
   const [routeSequences,setRouteSequences]=useState<Record<string,string>>({});
-  useEffect(()=>setRouteSequences({}),[request,requestColumns]);
-  const [alignment,setAlignment]=useState<{blocking:number;requested_units:number;allocated_units:number;other_loads_ignored:number;note:string;issues:{level:string;code:string;message:string;source:string}[]}>();
+  useEffect(()=>{if(request!==restoredRequestRef.current||requestColumns!==restoredColumnsRef.current)setRouteSequences({});},[request,requestColumns]);
+  const [alignment,setAlignment]=useState<{blocking:number;requested_units:number;allocated_units:number;other_loads_ignored:number;note:string;rows?:{load_id:string;item:string;ordered:number;allocated:number;sources?:{pick_id:string;hu:string;location:string;qty:number;source:string}[]}[];issues:{level:string;code:string;message:string;source:string}[]}>();
+  const [selectedAllocation,setSelectedAllocation]=useState('');
   const [alignmentError,setAlignmentError]=useState('');
   const [alignmentBusy,setAlignmentBusy]=useState(false);
   const [inventory, setInventory] = useState<File>();
@@ -206,10 +233,11 @@ function PickWorkspace({
   const [issuesOnly, setIssuesOnly] = useState(false);
   const [search, setSearch] = useState('');
   const [deliveryDate, setDeliveryDate] = useState('');
-  const [arrivalDate, setArrivalDate] = useState(() => new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Colombo', year:'numeric', month:'2-digit', day:'2-digit'}).format(new Date()));
+  const [arrivalDate, setArrivalDate] = useState('');
   const [week, setWeek] = useState('');
   const [pickLabel, setPickLabel] = useState('ROUTE PICK');
   const [route, setRoute] = useState('');
+  const [templateRoute,setTemplateRoute]=useState('');
   const [jobId, setJobId] = useState('');
   const [stockCategory, setStockCategory] = useState('normal');
   const [customLoad, setCustomLoad] = useState(false);
@@ -226,27 +254,36 @@ function PickWorkspace({
   const [allocationFile, setAllocationFile] = useState<File>();
   const [routeCode, setRouteCode] = useState('');
   const [reportComplete, setReportComplete] = useState(false);
-  const [savedReady, setSavedReady] = useState(false);
   const [storageNotice, setStorageNotice] = useState('');
   const [historyRevision, setHistoryRevision] = useState(0);
+  const [legacyRevision,setLegacyRevision]=useState(0);
   const [inventorySavedAt, setInventorySavedAt] = useState('');
   const [processingMessage, setProcessingMessage] = useState('Checking your files.');
-
-  useEffect(() => {
-    readSaved<{outbound?: File; master?: File; inventory?: File; inventorySavedAt?:string; jobId?: string; route?: string}>(`sales-order:${userLabel || 'local'}`).then(saved => {
-      if (saved?.master) setItemMaster(saved.master);
-      if (saved?.inventory) setInventory(saved.inventory);
-      if (saved?.inventorySavedAt) setInventorySavedAt(saved.inventorySavedAt);
-      if (saved?.outbound) {setOutboundFile(saved.outbound); setStep(3);}
-      if (saved?.jobId) setJobId(saved.jobId);
-      if (saved?.route) setRoute(saved.route);
-    }).catch(() => setStorageNotice('Browser storage is unavailable. Keep your downloaded outbound file.')).finally(() => setSavedReady(true));
-  }, []);
-
-  useEffect(() => {
-    if (!savedReady || flow !== 'sales_order') return;
-    writeSaved(`sales-order:${userLabel || 'local'}`, {outbound: outboundFile, master: itemMaster, inventory, inventorySavedAt, jobId, route}).catch(() => setStorageNotice('Could not save files on this browser. Keep the originals and your downloaded outbound file.'));
-  }, [savedReady, outboundFile, itemMaster, inventory, inventorySavedAt, jobId, route, flow]);
+  const [detectedOrder,setDetectedOrder]=useState<DetectedFields>();
+  const autoFields=useRef<Partial<AutoValues>>({});
+  const editedFields=useRef(new Set<keyof AutoValues>());
+  const autoRequest=useRef<File|undefined>(undefined);
+  const latestRequest=useRef(request);latestRequest.current=request;
+  const currentAutoValues:AutoValues={jobId,route,customLoadId,loadDate,deliveryDate,arrivalDate,week};
+  const autoValuesRef=useRef(currentAutoValues);autoValuesRef.current=currentAutoValues;
+  const fieldSetters={jobId:setJobId,route:setRoute,customLoadId:setCustomLoadId,loadDate:setLoadDate,deliveryDate:setDeliveryDate,arrivalDate:setArrivalDate,week:setWeek};
+  function manualField(field:keyof AutoValues,value:string){editedFields.current.add(field);fieldSetters[field](value);}
+  function acceptDetected(file:File,fields:DetectedFields){
+    if(file!==latestRequest.current)return;
+    setDetectedOrder(fields);
+    const plan=autofillPlan(autoValuesRef.current,autoFields.current,editedFields.current,fields,flow);
+    autoFields.current=plan.automatic;
+    for(const [field,value] of Object.entries(plan.changes))fieldSetters[field as keyof AutoValues](value);
+  }
+  useEffect(()=>{
+    if(autoRequest.current===request)return;
+    if(request&&request===restoredRequestRef.current){autoRequest.current=request;setDetectedOrder(undefined);return;}
+    if(request!==restoredRequestRef.current){
+      const cleared=clearAutofill(autoValuesRef.current,autoFields.current,editedFields.current);
+      for(const [field,value] of Object.entries(cleared))fieldSetters[field as keyof AutoValues](value);
+    }
+    autoRequest.current=request;autoFields.current={};editedFields.current.clear();setDetectedOrder(undefined);
+  },[request]);
 
   const isSalesOrder = flow === 'sales_order';
   const isMonthEnd = flow === 'month_end';
@@ -256,11 +293,29 @@ function PickWorkspace({
   const sourceMetadata=requestMetadata(result?.rows || []);
   const effectiveJobId=jobId.trim() || sourceMetadata.job.value;
   const effectiveRoute=route.trim() || sourceMetadata.route.value;
-  useEffect(()=>{setRequestColumns(undefined);setJobId('');setRoute('');setFirstRequestTable(false);},[request]);
+  const workspaceState=useMemo(()=>({result,allocationReview:alignment,autoDetectedValues:{...autoFields.current},autoEditedFields:[...editedFields.current],decisions,draftReasons,routeSequences,requestColumns,inventorySavedAt,search,reviewFilter,
+    settings:{jobId,route,templateRoute,loadDate,deliveryDate,arrivalDate,week,pickLabel,stockCategory,customLoad,customLoadId,destination,outletSequence,monthEndTemplate,firstRequestTable,confirmLeadingZeros,correctedJob,correctedArrival,stickerSequence,routeCode}}),
+    [result,alignment,detectedOrder,decisions,draftReasons,routeSequences,requestColumns,inventorySavedAt,search,reviewFilter,jobId,route,templateRoute,loadDate,deliveryDate,arrivalDate,week,pickLabel,stockCategory,customLoad,customLoadId,destination,outletSequence,monthEndTemplate,firstRequestTable,confirmLeadingZeros,correctedJob,correctedArrival,stickerSequence,routeCode]);
+  const workspaceFiles=useMemo(()=>({request,inventory,master:itemMaster,outbound:outboundFile,allocation:allocationFile,final:finalWorkbook}),[request,inventory,itemMaster,outboundFile,allocationFile,finalWorkbook]);
+  const workspaceDraft=useMemo(()=>({id:draftId,flow:flow as PickFlow,jobId:effectiveJobId,route:effectiveRoute,step,state:workspaceState,revision:0}),[draftId,flow,effectiveJobId,effectiveRoute,step,workspaceState]);
+  const workspace=useWorkspaceDraft(userLabel||'local',workspaceDraft,workspaceFiles,!busy&&!restoring,!!(request||inventory||outboundFile||jobId.trim()||route.trim()||loadDate||deliveryDate||arrivalDate||week||customLoadId||destination));
+  useEffect(()=>{let active=true;const owner=userLabel||'local';
+    void (async()=>{
+      if((await listWorkspaceDrafts(owner)).length)return;
+      const old=await readSaved<{outbound?:File;master?:File;inventory?:File;inventorySavedAt?:string;jobId?:string;route?:string}>(`sales-order:${owner}`);
+      if(!old?.outbound)return;
+      await saveWorkspaceDraft(owner,{id:'legacy-sales-order',flow:'sales_order',jobId:old.jobId||'',route:old.route||'',step:3,revision:Date.now(),state:{...workspaceState,inventorySavedAt:old.inventorySavedAt||'',settings:{...workspaceState.settings,jobId:old.jobId||'',route:old.route||''}}},{outbound:old.outbound,master:old.master,inventory:old.inventory});
+      if(active)setLegacyRevision(v=>v+1);
+    })().catch(()=>{if(active)setStorageNotice('The older saved Sales Order could not be migrated. Keep your original saved workbook.');});
+    return()=>{active=false;};
+  },[userLabel]);
+  useEffect(()=>()=>{if(finalDownload)URL.revokeObjectURL(finalDownload);},[finalDownload]);
+
+  useEffect(()=>{if(request!==restoredRequestRef.current){setRequestColumns(undefined);setJobId('');setRoute(templateRoute);setFirstRequestTable(false);}},[request]);
   useEffect(()=>{
     let active=true;setAlignment(undefined);setAlignmentError('');setAlignmentBusy(false);
     if(outboundFile && allocationFile){
-      setAlignmentBusy(true);const data=new FormData();data.append('outbound',outboundFile);data.append('allocation',allocationFile);data.append('pick_flow',flow);
+      setAlignmentBusy(true);const data=new FormData();data.append('outbound',outboundFile);data.append('allocation',allocationFile);data.append('pick_flow',flow);data.append('include_rows','true');
       buildAuthHeaders().then(headers=>excelFetch('/api/allocation-review',{method:'POST',headers,body:data})).then(async response=>{
         const body=await response.json();if(!response.ok)throw new Error(typeof body.detail==='string'?body.detail:'Cannot compare the allocation report.');if(active)setAlignment(body);
       }).catch(e=>{if(active)setAlignmentError(e.message || String(e));}).finally(()=>{if(active)setAlignmentBusy(false);});
@@ -270,7 +325,7 @@ function PickWorkspace({
 
   useEffect(()=>{
     let active=true;
-    setOutboundMetadata(undefined);setMetadataConfirmed(false);setCorrectedJob('');setCorrectedArrival('');setStickerSequence('');
+    setOutboundMetadata(undefined);setMetadataConfirmed(false);if(outboundFile!==restoredOutboundRef.current){setCorrectedJob('');setCorrectedArrival('');setStickerSequence('');}
     if(outboundFile){
       const data=new FormData();data.append('outbound',outboundFile);
       buildAuthHeaders().then(headers=>excelFetch('/api/outbound-metadata',{method:'POST',headers,body:data})).then(async response=>{
@@ -319,7 +374,7 @@ function PickWorkspace({
     setReportComplete(false);
     setDetailsConfirmed(false);
     if (finalDownload) URL.revokeObjectURL(finalDownload);
-    setFinalDownload('');
+    setFinalDownload('');setFinalWorkbook(undefined);
     setStep(0);
     setResult(undefined);
     setDecisions({});
@@ -337,7 +392,7 @@ function PickWorkspace({
     setAlignment(undefined);
     setAlignmentError('');
     if (finalDownload) URL.revokeObjectURL(finalDownload);
-    setFinalDownload('');
+    setFinalDownload('');setFinalWorkbook(undefined);
     setError('');
   }
 
@@ -349,7 +404,7 @@ function PickWorkspace({
     setFeedback('');
     setError('');
     if (finalDownload) URL.revokeObjectURL(finalDownload);
-    setFinalDownload('');
+    setFinalDownload('');setFinalWorkbook(undefined);
   }
   function chooseInventory(file?:File) {
     setInventory(file);setInventorySavedAt(file?new Date().toISOString():'');resetFilesAndResolutions();
@@ -357,7 +412,7 @@ function PickWorkspace({
 
   async function rememberOutput(outbound:File, final?:File) {
     try {
-      await saveJobHistory(userLabel || 'local', {jobId: final ? correctedJob.trim() || outboundMetadata?.job_ids[0] || effectiveJobId : effectiveJobId, route: final ? '' : effectiveRoute},
+      await saveJobHistory(userLabel || 'local', {flow:flow as PickFlow, jobId: final ? correctedJob.trim() || outboundMetadata?.job_ids[0] || effectiveJobId : effectiveJobId, route: final ? '' : effectiveRoute},
         final ? {outbound, allocation:allocationFile, final} : {outbound, request, inventory, master:itemMaster});
       setHistoryRevision(v=>v+1);
     } catch {
@@ -365,11 +420,13 @@ function PickWorkspace({
     }
   }
 
-  function openHistoryJob(job:JobHistoryEntry, outbound:File, final?:File) {
-    resetFilesAndResolutions();setRequest(undefined);setJobId(job.jobId);setRoute(job.route);setLoadDate('');
-    replaceOutbound(outbound);setFlow('sales_order');
-    if(final){setFinalDownload(URL.createObjectURL(final));setStep(4);}else setStep(3);
-    setFeedback(final?'Saved final pick opened.':'Saved HighJump file opened. Add its released allocation report to continue.');
+  async function openHistoryJob(job:JobHistoryEntry, outbound:File, final?:File) {
+    try{
+      await startNewJob(job.flow||'sales_order');setJobId(job.jobId);setRoute(job.route);
+      restoredRequestRef.current=undefined;restoredOutboundRef.current=outbound;replaceOutbound(outbound);
+      if(final){setFinalDownload(URL.createObjectURL(final));setFinalWorkbook(final);setStep(4);}else setStep(3);
+      setFeedback(final?'Saved final pick opened.':'Saved HighJump file opened. Add its released allocation report to continue.');
+    }catch(e){setStorageNotice(e instanceof Error?e.message:'Could not open saved output.');}
   }
 
   function buildResolutionObject(nextDecisions: Record<string, ResolutionDecision>, currentHashes?: Result['file_hashes'], sequenceEdits=routeSequences) {
@@ -420,10 +477,10 @@ function PickWorkspace({
       if (finalDownload) URL.revokeObjectURL(finalDownload);
       const finalFile = new File([await response.blob()], 'SGL_final_pick.xlsx');
       const url = URL.createObjectURL(finalFile);
-      setFinalDownload(url); setStep(4);
+      setFinalDownload(url);setFinalWorkbook(finalFile); setStep(4);
       setFeedback(isSalesOrder ? 'Final workbook created. Summary, QR codes and stickers are ready to download.' : 'Final workbook created. Summary and QR codes are ready to download.');
       triggerBrowserDownload(url, 'SGL_final_pick.xlsx');
-      if (isSalesOrder) await rememberOutput(outboundFile, finalFile);
+      await rememberOutput(outboundFile, finalFile);
     } catch (err) {setError(err instanceof Error ? err.message : String(err));}
     finally {setBusy(false);}
   }
@@ -439,7 +496,7 @@ function PickWorkspace({
         const data = new FormData();
         data.append('request', request);
         data.append('inventory', inventory);
-        if (flow === 'barcode') {data.append('barcode_load_id', customLoadId.trim());data.append('barcode_job_id', jobId.trim());data.append('confirm_leading_zeros', String(confirmLeadingZeros));}
+        if (flow === 'barcode') appendBarcodeOptions(data,nextDecisions);
         if (isMonthEnd) {data.append('month_end_template',monthEndTemplate);data.append('month_end_request_section',firstRequestTable?'first':'all');data.append('month_end_workflow','true');data.append('month_end_job_id',jobId.trim());data.append('month_end_route',route.trim());data.append('load_date',loadDate);data.append('confirm_leading_zeros',String(confirmLeadingZeros));data.append('serial_exclusions',JSON.stringify(Object.fromEntries(Object.entries(nextDecisions).filter(([,v])=>v.action==='exclude').map(([k,v])=>[k,v.reason]))));}
         if (isSalesOrder) {
           if (itemMaster) data.append('item_master', itemMaster);
@@ -525,7 +582,7 @@ function PickWorkspace({
         const data = new FormData();
         data.append('request', request);
         data.append('inventory', inventory);
-        if (flow === 'barcode') {data.append('barcode_load_id', customLoadId.trim());data.append('barcode_job_id', jobId.trim());data.append('confirm_leading_zeros', String(confirmLeadingZeros));}
+        if (flow === 'barcode') appendBarcodeOptions(data,decisions);
         if (isMonthEnd) {data.append('month_end_template',monthEndTemplate);data.append('month_end_request_section',firstRequestTable?'first':'all');data.append('month_end_workflow','true');data.append('month_end_job_id',jobId.trim());data.append('month_end_route',route.trim());data.append('load_date',loadDate);data.append('confirm_leading_zeros',String(confirmLeadingZeros));data.append('serial_exclusions',JSON.stringify(Object.fromEntries(Object.entries(decisions).filter(([,v])=>v.action==='exclude').map(([k,v])=>[k,v.reason]))));}
         if (isSalesOrder) {
           if (itemMaster) data.append('item_master', itemMaster);
@@ -552,7 +609,7 @@ function PickWorkspace({
         if (hasFinalPick) {
           const file=new File([blob], `SGL_${flow}_outbound.xlsx`);
           replaceOutbound(file);
-          if (isSalesOrder) await rememberOutput(file);
+          await rememberOutput(file);
         }
         setFeedback('Outbound workbook created and retained. Upload it to HighJump and release the load in Körber before importing allocation.');
         const url = URL.createObjectURL(blob);
@@ -561,6 +618,14 @@ function PickWorkspace({
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Export failed.');
     } finally { setBusy(false); }
+  }
+
+  function appendBarcodeOptions(data:FormData,rowDecisions:Record<string,ResolutionDecision>){
+    data.append('barcode_workflow','true');data.append('review_metadata','true');
+    data.append('barcode_load_id',customLoadId.trim());data.append('barcode_job_id',jobId.trim());
+    data.append('barcode_route',route.trim());data.append('barcode_load_date',loadDate);data.append('barcode_route_sequence',outletSequence);
+    data.append('barcode_outlet',destination==='NO-OUTLET'?'none':'request');data.append('confirm_leading_zeros',String(confirmLeadingZeros));
+    data.append('serial_exclusions',JSON.stringify(Object.fromEntries(Object.entries(rowDecisions).filter(([,v])=>v.action==='exclude').map(([k,v])=>[k,v.reason]))));
   }
 
   async function downloadReviewReport() {
@@ -593,6 +658,16 @@ function PickWorkspace({
     } finally { setBusy(false); }
   }
 
+  async function downloadIssuesReport(){
+    setBusy(true);setError('');
+    try{
+      const data=new FormData();data.append('issues',JSON.stringify(collectIssues(step===3?[]:result?.rows,step===3?alignment?.issues:[])));
+      const response=await excelFetch('/api/issues-report',{method:'POST',body:data});
+      if(!response.ok)throw Error('Could not create the issues report.');
+      triggerBrowserDownload(URL.createObjectURL(await response.blob()),`SGL_${flow}_issues.xlsx`,true);
+    }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
+  }
+
   if (healthLoaded && !sessionHeaders && health.local_unauthenticated_allowed === false) {
     return <main><h1>Sign in required</h1><p>Refresh this page and sign in to continue.</p></main>;
   }
@@ -601,29 +676,77 @@ function PickWorkspace({
   const allRows = result?.rows || [];
   const activeRows = allRows.filter(row =>
     row.status !== 'excluded' &&
-    (!issuesOnly || row.status !== 'matched' || row.issues.length > 0) &&
+    matchesReviewFilter(row,reviewFilter) && (!issuesOnly || needsAttention(row)) &&
     [row.serial, row.item, row.outlet || '', row.source_workbook || '', ...row.candidates.map(candidate => candidate.pallet)].some(value => value.toLowerCase().includes(query))
   );
   const excludedRows = allRows.filter(row => row.status === 'excluded');
+  const allocationSelection=alignment?.rows?.find(row=>JSON.stringify([row.load_id,row.item])===selectedAllocation)||alignment?.rows?.find(row=>row.ordered!==row.allocated)||alignment?.rows?.[0];
+  const filteredReviewRows=allRows.filter(row=>(reviewFilter==='all'||matchesReviewFilter(row,reviewFilter))&&`${row.serial} ${row.item} ${row.outlet} ${row.load_id} ${row.candidates.map(candidate=>candidate.pallet).join(' ')}`.toLowerCase().includes(query));
+  const loadCount=new Set(allRows.filter(r=>r.status!=='excluded').map(r=>r.load_id|| (isSalesOrder?r.serial:'' )).filter(Boolean)).size;
 
-  function changeFlow(next: string) {
-    if (finalDownload) URL.revokeObjectURL(finalDownload);
-    setFinalDownload(''); setAllocationFile(undefined); setReportComplete(false);
-    administration?.close();
-    setFlow(next);setMonthEndTemplate('legacy');setFirstRequestTable(false);setBulkExclusionReason('');
-    setPickLabel(next === 'month_end' ? 'MONTH END' : 'ROUTE PICK');
-    setConfirmLeadingZeros(false);setCustomLoadId('');setJobId('');setRoute('');
-    setRequest(undefined);
-    setInventory(undefined);
-    setItemMaster(undefined);
-    setLoadDate('');
-    resetFilesAndResolutions();
-    setSearch('');
-    setIssuesOnly(false);
+  async function startNewJob(next:string) {
+    setProcessingMessage('Saving the current job before starting another.');
+    setBusy(true);
+    try{
+    await workspace.flush();
+    if(finalDownload)URL.revokeObjectURL(finalDownload);
+    restoredRequestRef.current=undefined;restoredOutboundRef.current=undefined;
+    setDraftId(crypto.randomUUID());setFlow(next);setOperationsOpen(false);administration?.close();
+    setRequest(undefined);setInventory(undefined);setItemMaster(undefined);setOutboundFile(undefined);setAllocationFile(undefined);
+    setMonthEndTemplate('legacy');setFirstRequestTable(false);setBulkExclusionReason('');setInventorySavedAt('');
+    setPickLabel(next==='month_end'?'MONTH END':'ROUTE PICK');setConfirmLeadingZeros(false);setCustomLoad(false);setCustomLoadId('');setDestination('');setOutletSequence('');
+    setJobId('');setRoute('');setTemplateRoute('');setLoadDate('');setDeliveryDate('');setArrivalDate('');setWeek('');setRequestColumns(undefined);setRouteSequences({});
+    setCorrectedJob('');setCorrectedArrival('');setStickerSequence('');setRouteCode('');setMetadataConfirmed(false);setReportComplete(false);
+    resetFilesAndResolutions();setSearch('');setIssuesOnly(false);setReviewFilter('all');setFeedback('New job started.');
+    }finally{setBusy(false);}
+  }
+  function changeFlow(next:string){void startNewJob(next).catch(e=>setStorageNotice(e instanceof Error?e.message:'Could not save the current job.'));}
+  async function resumeWorkspaceJob(id:string){
+    setProcessingMessage('Opening the saved job and checking its files.');
+    setRestoring(true);setBusy(true);
+    try{
+      await workspace.flush();
+      const {draft,files}=await loadWorkspaceDraft<typeof workspaceState>(userLabel||'local',id);
+      const state=draft.state,v=state?.settings;if(!v||!state.decisions||!state.routeSequences)throw Error('This saved job is incomplete. Use its original files.');
+      if(state.result&&(!Array.isArray(state.result.rows)||!files.request||!files.inventory))throw Error('The saved review is incomplete. Use your original files.');
+      restoredRequestRef.current=files.request;restoredColumnsRef.current=state.requestColumns;restoredOutboundRef.current=files.outbound;
+      autoFields.current=state.autoDetectedValues||{};editedFields.current=new Set(state.autoEditedFields||[]);
+      setDraftId(draft.id);setFlow(draft.flow);setRequest(files.request);setInventory(files.inventory);setItemMaster(files.master);setOutboundFile(files.outbound);setAllocationFile(files.allocation);
+      setFinalWorkbook(files.final);setFinalDownload(files.final?URL.createObjectURL(files.final):'');
+      setResult(state.result);setDecisions(state.decisions);setDraftReasons(state.draftReasons||{});setRouteSequences(state.routeSequences);setRequestColumns(state.requestColumns);setInventorySavedAt(state.inventorySavedAt||'');
+      setSearch(state.search||'');setReviewFilter(state.reviewFilter||'all');setIssuesOnly(false);
+      setJobId(v.jobId);setRoute(v.route);setTemplateRoute(v.templateRoute||'');setLoadDate(v.loadDate);setDeliveryDate(v.deliveryDate);setArrivalDate(v.arrivalDate);setWeek(v.week);setPickLabel(v.pickLabel);setStockCategory(v.stockCategory);
+      setCustomLoad(v.customLoad);setCustomLoadId(v.customLoadId);setDestination(v.destination);setOutletSequence(v.outletSequence);setMonthEndTemplate(v.monthEndTemplate);setFirstRequestTable(v.firstRequestTable);setConfirmLeadingZeros(v.confirmLeadingZeros);
+      setCorrectedJob(v.correctedJob);setCorrectedArrival(v.correctedArrival);setStickerSequence(v.stickerSequence);setRouteCode(v.routeCode);
+      setDetailsConfirmed(false);setMetadataConfirmed(false);setReportComplete(false);setError('');setStorageNotice('');
+      setStep(files.final&&draft.step===4?4:files.outbound&&draft.step>=3?3:state.result?Math.min(draft.step,2):0);
+      setOperationsOpen(false);administration?.close();setFeedback('Saved job resumed. Review the dates and allocation confirmation before creating another output.');
+    }finally{setRestoring(false);setBusy(false);}
+  }
+  async function applyWorkspaceTemplate(template:WorkspaceTemplate){
+    setProcessingMessage('Checking the selected template against your request.');
+    setBusy(true);
+    try{
+    let mapping:ColumnMapping|undefined;
+    if(template.settings.columns){
+      if(!request)throw Error('Add the request file first so its column names can be checked against this template.');
+      const saved=template.settings.columns,p=await previewRequestColumns(request,saved.sheet,saved.header_row);
+      if(!Object.keys(saved.columns).every(key=>p.headers.includes(key)))throw Error('This request has different columns. Match the columns before using this template.');
+      mapping={...saved,file_hash:p.file_hash};
+    }
+    const v=template.settings;resetFilesAndResolutions();setRouteSequences({});setStockCategory(v.stockCategory);setMonthEndTemplate(v.monthEndTemplate);setPickLabel(v.pickLabel);if(v.route.trim())editedFields.current.add('route');setRoute(v.route);setTemplateRoute(v.route);setRequestColumns(mapping);
+    setFeedback(`Template ${template.name} applied. Job IDs, dates and files were not copied.`);
+    }finally{setBusy(false);}
   }
 
+  async function openOperations(){
+    setBusy(true);setProcessingMessage('Saving your current work before opening the operations board.');
+    try{await workspace.flush();administration?.close();setOperationsOpen(true);}catch(e){setStorageNotice(e instanceof Error?e.message:'Could not save the current workspace.');}finally{setBusy(false);}
+  }
+  async function continueOperation(id:string,nextStep:number){await resumeWorkspaceJob(id);setStep(nextStep);}
+
   const canExport = result
-    ? (isSalesOrder || isMonthEnd
+    ? (isSalesOrder || isMonthEnd || flow==='barcode'
       ? (result.unresolved === 0 && (result.included_ready || 0) > 0)
       : (result.ready === result.request_rows && result.request_rows > 0))
     : false;
@@ -637,11 +760,12 @@ function PickWorkspace({
     </header>
     <aside className="sidebar">
     <div className="brand"><img className="efl-sidebar-logo" src="/efl-logo.png" alt="EFL"/><small>SGL · OPERATIONS WORKSPACE</small></div>
+    <p className="nav-caption">OPERATIONS</p><nav aria-label="Operations"><button disabled={busy} className={!administration?.active&&operationsOpen?'active':''} onClick={()=>openOperations()}><Database size={22} aria-hidden="true"/><span>Operations board</span></button></nav>
     <p className="nav-caption">PICK PREPARATION</p>
     <nav aria-label="Pick types">
-      <button disabled={busy} className={!administration?.active && flow === 'sales_order' ? 'active' : ''} onClick={() => changeFlow('sales_order')}><Stack size={22} aria-hidden="true"/><span>Sales Orders</span></button>
-      <button disabled={busy} className={!administration?.active && flow === 'barcode' ? 'active' : ''} onClick={() => changeFlow('barcode')}><Barcode size={22} aria-hidden="true"/><span>Barcode Pick</span></button>
-      <button disabled={busy} className={!administration?.active && flow === 'month_end' ? 'active' : ''} onClick={() => changeFlow('month_end')}><CalendarBlank size={22} aria-hidden="true"/><span>Month End Pick</span></button>
+      <button disabled={busy} className={!administration?.active && !operationsOpen && flow === 'sales_order' ? 'active' : ''} onClick={() => changeFlow('sales_order')}><Stack size={22} aria-hidden="true"/><span>Sales Orders</span></button>
+      <button disabled={busy} className={!administration?.active && !operationsOpen && flow === 'barcode' ? 'active' : ''} onClick={() => changeFlow('barcode')}><Barcode size={22} aria-hidden="true"/><span>Barcode Pick</span></button>
+      <button disabled={busy} className={!administration?.active && !operationsOpen && flow === 'month_end' ? 'active' : ''} onClick={() => changeFlow('month_end')}><CalendarBlank size={22} aria-hidden="true"/><span>Month End Pick</span></button>
     </nav>
     {administration && <><p className="nav-caption admin-nav-caption">ADMINISTRATION</p><nav aria-label="Administration"><button disabled={busy} className={administration.active?'active':''} aria-label="User management" aria-current={administration.active?'page':undefined} onClick={administration.open}><UsersThree size={22} aria-hidden="true"/><span>User management</span></button></nav></>}
     <div className="sidebar-note">
@@ -650,14 +774,16 @@ function PickWorkspace({
     </div>
   </aside><main>
     {administration?.active && administration.content}
-    <div hidden={!!administration?.active}>
-    <section className="intro" hidden={step!==0}>
-      <div className="eyebrow">YOUR DAILY OPERATIONS, SIMPLIFIED</div>
+    {operationsOpen&&!administration?.active&&<OperationsBoard owner={userLabel||'local'} revision={workspace.revision+legacyRevision} busy={busy} currentFlow={flow as PickFlow} continueJob={continueOperation} newJob={next=>startNewJob(next)}/>}
+    <div hidden={!!administration?.active||operationsOpen}>
+    <section className="intro desk-intro">
+      <div className="eyebrow">SGL · PICK PREPARATION</div>
       <h1>{flowTitles[flow]}</h1>
       <p>{isSalesOrder
         ? 'Prepare the order. Check the stock. Create a ready-to-pick file.'
         : 'Prepare, check and export your outbound order.'}</p>
     </section>
+    <details ref={workspaceMenuRef} className="desk-workspace-menu"><summary>Saved work & files <small>{workspace.status}</small></summary>    <WorkspaceControls owner={userLabel||'local'} flow={flow as PickFlow} busy={busy} revision={workspace.revision+legacyRevision} currentId={draftId} saveStatus={workspace.status} settings={{stockCategory,monthEndTemplate,pickLabel,route:effectiveRoute||route,...(requestColumns?{columns:requestColumns}:{})}} resume={resumeWorkspaceJob} newJob={()=>startNewJob(flow)} applyTemplate={applyWorkspaceTemplate}/><JobHistory owner={userLabel || 'local'} revision={historyRevision} busy={busy} resume={openHistoryJob}/></details>
     <div className="job-strip"><span className="job-title">Order job <b>{effectiveJobId || 'New'}</b></span><span className="route-tag">{effectiveRoute || (sourceMetadata.route.values.length>1&&!sourceMetadata.route.needsInput?'Routes from request':'Route not assigned')}</span><span className="load-date-label">Load date <b>{loadDate ? new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(loadDate+'T00:00:00Z')) : 'Not set'}</b></span>{busy && <span className="status-pill">Processing…</span>}</div>
     <nav className="workflow" aria-label="Order preparation steps">
       {stepNames.slice(0, hasFinalPick ? 5 : 3).map((name, index) => <button type="button" key={name} disabled={busy || ((index === 1 || index === 2) && !result) || (index === 4 && !finalDownload)} className={step === index ? 'current' : ((index === 0 && result) || (index === 1 && canExport) || (index === 3 && finalDownload)) ? 'completed' : ''} aria-current={step === index ? 'step' : undefined} onClick={() => setStep(index)}><span>{String(index + 1).padStart(2, '0')}</span><div className="step-copy"><b>{name}</b><small>{['Request & inventory','Resolve stock choices','Export for upload','Released load report',isSalesOrder ? 'QR codes & stickers' : 'Summary & QR codes'][index]}</small></div></button>)}
@@ -679,36 +805,42 @@ function PickWorkspace({
           stockCategory={stockCategory} loadDate={loadDate} customLoad={customLoad} customLoadId={customLoadId} destination={destination} outletSequence={outletSequence}
           onRequest={file=>{setRequest(file);resetFilesAndResolutions();}} onInventory={chooseInventory}
           onMaster={file=>{setItemMaster(file);resetFilesAndResolutions();}}
-          onStock={value=>{setStockCategory(value);resetFilesAndResolutions();}} onDate={value=>{setLoadDate(value);resetFilesAndResolutions();}}
-          onCustom={value=>{setCustomLoad(value);resetFilesAndResolutions();}} onLoadId={value=>{setCustomLoadId(value);resetFilesAndResolutions();}}
+          onStock={value=>{setStockCategory(value);resetFilesAndResolutions();}} onDate={value=>{manualField('loadDate',value);resetFilesAndResolutions();}}
+          onCustom={value=>{setCustomLoad(value);resetFilesAndResolutions();}} onLoadId={value=>{manualField('customLoadId',value);resetFilesAndResolutions();}}
           onDestination={value=>{setDestination(value);resetFilesAndResolutions();}} onSequence={value=>{setOutletSequence(value);resetFilesAndResolutions();}}/>
-        {isMonthEnd && <div className="files">
-          <label>Month End template<select aria-label="Month End template" value={monthEndTemplate} onChange={e=>{setMonthEndTemplate(e.target.value);resetFilesAndResolutions();}}><option value="legacy">4-letter location codes - Pallet</option><option value="company_5">5-letter location codes - CUST_PART</option></select><small>Use the template matching your approved HighJump workbook. Existing Load IDs are kept.</small></label>
+        <FileChecks files={{request,inventory,item_master:itemMaster}} flow={flow} mapping={requestColumns} firstTable={firstRequestTable} onDetected={acceptDetected}/>
+        {detectedOrder&&<DetectedOrder fields={detectedOrder}/>}
+        {isMonthEnd && <div className="files desk-setup">
+          <h3>Job setup</h3><label>Month End template<select aria-label="Month End template" value={monthEndTemplate} onChange={e=>{setMonthEndTemplate(e.target.value);resetFilesAndResolutions();}}><option value="legacy">4-letter location codes - Pallet</option><option value="company_5">5-letter location codes - CUST_PART</option></select><small>Use the template matching your approved HighJump workbook. Existing Load IDs are kept.</small></label>
           <label className="checkbox-label"><input type="checkbox" checked={firstRequestTable} onChange={e=>{setFirstRequestTable(e.target.checked);resetFilesAndResolutions();}}/>Use first request table only when a prepared workbook has another section below it</label>
-          <label>Load date<input aria-label="Load date" type="date" value={loadDate} onChange={e=>{setLoadDate(e.target.value);resetFilesAndResolutions();}}/><small>For raw requests: location code from the selected template + YYMMDD + supplied route sequence. Prepared Load IDs are kept.</small></label>
-          <label>Job ID<input value={jobId} onChange={e=>{setJobId(e.target.value);resetFilesAndResolutions();}} placeholder="Required if missing from request"/></label>
-          <label>Route<input value={route} onChange={e=>{setRoute(e.target.value);resetFilesAndResolutions();}} placeholder="Keep request route, or enter a correction"/></label>
+          <label>Load date<input aria-label="Load date" type="date" value={loadDate} onChange={e=>{manualField('loadDate',e.target.value);resetFilesAndResolutions();}}/><small>For raw requests: location code from the selected template + YYMMDD + supplied route sequence. Prepared Load IDs are kept.</small></label>
+          <label>Job ID<input value={jobId} onChange={e=>{manualField('jobId',e.target.value);resetFilesAndResolutions();}} placeholder="Required if missing from request"/></label>
+          <label>Route<input value={route} onChange={e=>{manualField('route',e.target.value);resetFilesAndResolutions();}} placeholder="Keep request route, or enter a correction"/></label>
           <label className="checkbox-label"><input type="checkbox" checked={confirmLeadingZeros} onChange={e=>{setConfirmLeadingZeros(e.target.checked);resetFilesAndResolutions();}}/>Allow a unique leading-zero serial difference for the same item</label>
         </div>}
-        {flow === 'barcode' && <div className="files">
-          <label>Load ID (if missing from request)<input value={customLoadId} onChange={e=>{setCustomLoadId(e.target.value);resetFilesAndResolutions();}} placeholder="e.g. SGL-261114-2"/></label>
-          <label>Job ID (if missing from request)<input value={jobId} onChange={e=>{setJobId(e.target.value);resetFilesAndResolutions();}}/></label>
+        {flow === 'barcode' && <div className="files desk-setup"><h3>Job setup</h3>
+          <label>Load ID (override or missing from request)<input value={customLoadId} onChange={e=>{manualField('customLoadId',e.target.value);resetFilesAndResolutions();}} placeholder="e.g. SGL-261216-11"/><small>Keep blank to preserve Approved No. Customer Order number is not used as a Load ID.</small></label>
+          <label>Job ID (if missing from request)<input value={jobId} onChange={e=>{manualField('jobId',e.target.value);resetFilesAndResolutions();}}/></label>
+          <label>Route override<input value={route} onChange={e=>{manualField('route',e.target.value);resetFilesAndResolutions();}} placeholder="Keep route from request"/><small>Enter a correction only when confirmed by the company.</small></label>
+          <label>Load date<input aria-label="Load date" type="date" value={loadDate} onChange={e=>{manualField('loadDate',e.target.value);resetFilesAndResolutions();}}/><small>For missing Load IDs: first 5 location letters + YYMMDD + route sequence. Explicit Load IDs take priority.</small></label>
+          <label>Route sequence (if missing from request)<input value={outletSequence} onChange={e=>{setOutletSequence(e.target.value);resetFilesAndResolutions();}} placeholder="Positive whole number"/></label>
+          <label className="checkbox-label"><input type="checkbox" checked={destination==='NO-OUTLET'} onChange={e=>{setDestination(e.target.checked?'NO-OUTLET':'');resetFilesAndResolutions();}}/>Use NO-OUTLET for this special Barcode job instead of the request location</label>
           <label className="checkbox-label"><input type="checkbox" checked={confirmLeadingZeros} onChange={e=>{setConfirmLeadingZeros(e.target.checked);resetFilesAndResolutions();}}/>I confirm leading zeros may be missing from request serials. Match only a unique inventory serial with the same item.</label>
         </div>}
         {isSalesOrder && request && <><RequestColumns file={request} available={!!health.ai?.available} storageKey={`sgl-column-mappings:${userLabel || 'local'}`} preview={previewRequestColumns} suggest={suggestRequestColumns} apply={mapping=>{setRequestColumns(mapping);resetFilesAndResolutions();}}/>
         {requestColumns && <p className="automatic-note">Custom mapping active: {requestColumns.sheet}, header row {requestColumns.header_row}. <button className="text-button" type="button" onClick={()=>{setRequestColumns(undefined);resetFilesAndResolutions();}}>Use standard format instead</button></p>}</>}
-        <div className="action-bar"><span>{!request || !inventory ? 'Add the customer request and inventory to continue' : isSalesOrder && !itemMaster ? 'Add your Item Master to complete setup' : `${isSalesOrder?3:2} files ready for checking`}</span><button disabled={!request || !inventory || (isSalesOrder && !itemMaster)}>{busy ? 'Checking files…' : 'Check order'}</button></div>
+        <div className="action-bar"><button type="button" className="btn-secondary" onClick={()=>void openOperations()}>Back to board</button><span>{!request || !inventory ? 'Add the customer request and inventory to continue' : isSalesOrder && !itemMaster ? 'Add your Item Master to complete setup' : `${isSalesOrder?3:2} files ready for checking`}</span><button disabled={!request || !inventory || (isSalesOrder && !itemMaster)}>{busy ? 'Checking files…' : 'Check order'}</button></div>
       </fieldset>
     </form>
-    {isSalesOrder && <JobHistory owner={userLabel || 'local'} revision={historyRevision} busy={busy} resume={openHistoryJob}/>}
+
     {hasFinalPick && <section className="allocation-stage" hidden={step !== 3}>
       <div className="eyebrow">STEP 04</div>
       <h2>Add the allocation report</h2>
       <p>Upload the report downloaded after the load was released in Körber. Keep the original columns.</p>
-      <form className="allocation-form" onSubmit={exportFinalPick}><fieldset disabled={busy}>
+      <form className="allocation-form" onSubmit={exportFinalPick}><fieldset disabled={busy} className="desk-allocation-grid">
         <AllocationFiles outbound={outboundFile} allocation={allocationFile} onOutbound={replaceOutbound} onAllocation={chooseAllocation} download={()=>{if(outboundFile)triggerBrowserDownload(URL.createObjectURL(outboundFile),outboundFile.name,true);}}/>
         {outboundFile && !outboundMetadata && <p role="status">Checking the saved order details…</p>}
-        {outboundMetadata && <div className="allocation-block"><div className="allocation-block-heading"><span className="allocation-step-number">03</span><div><h3>Confirm order details</h3><p>Read from the outbound workbook. Correct only what needs changing.</p></div></div>
+        {outboundMetadata && <div className="allocation-block desk-allocation-confirm">{allocationSelection&&<><h3>Allocation details</h3><dl className="desk-facts"><div><dt>Load</dt><dd>{allocationSelection.load_id}</dd></div><div><dt>Item</dt><dd>{allocationSelection.item}</dd></div><div><dt>Ordered / allocated</dt><dd>{allocationSelection.ordered} / {allocationSelection.allocated}</dd></div></dl>{allocationSelection.sources?.length?<details><summary>Pick locations and HU details ({allocationSelection.sources.length})</summary>{allocationSelection.sources.map((source,i)=><p key={i}>{source.pick_id} · {source.hu||'No HU supplied'} · {source.location||'No location'} · Qty {source.qty}<small>{source.source}</small></p>)}</details>:<p>No matched allocation rows for this load/item.</p>}</>}<div className="allocation-block-heading"><span className="allocation-step-number">03</span><div><h3>Confirm order details</h3><p>Read from the outbound workbook. Correct only what needs changing.</p></div></div>
           <p>Workbook Job ID: <b>{outboundMetadata.job_ids.join(', ') || 'Missing'}</b> · Arrival date: <b>{outboundMetadata.arrival_dates.join(', ') || 'Missing'}</b></p>
           {outboundMetadata.warnings.map(w=><p className="review-warning" key={w}>{w}</p>)}
           {!outboundMetadata.needs_job_id && <p>Job ID is taken from the workbook. The filename is not used.</p>}
@@ -719,218 +851,68 @@ function PickWorkspace({
         </div>}
         {isSalesOrder && <details className="optional-settings"><summary>Optional sticker settings</summary><label>Fallback route code<input value={routeCode} placeholder="e.g. KAND" onChange={e => setRouteCode(e.target.value)}/><small>Only used if the saved order has no route.</small></label></details>}
         {alignmentBusy && <p role="status">Comparing allocation with the saved order…</p>}
-        {alignmentError && <p role="alert" className="review-warning">{alignmentError}</p>}
-        {alignment && <div className="allocation-block"><div className="allocation-block-heading"><span className="allocation-step-number">04</span><h3>Allocation check {alignment.blocking ? `· ${alignment.blocking} issues to fix` : '· ready to review'}</h3></div>
+        <FileChecks files={{allocation:allocationFile}} flow={flow} firstTable={false}/>
+        {alignmentError && <p role="alert" className="review-warning">{alignmentError}<br/>Next step: check that the outbound belongs to this job and replace the allocation report with its original complete export.</p>}
+        {alignment&&<details className="desk-allocation-issues"><summary>Issues report · {alignment.issues.length} entries</summary><IssuesPanel issues={collectIssues([],alignment.issues)} download={downloadIssuesReport} busy={busy}/></details>}
+        {alignment && <div className="allocation-block desk-reconciliation"><div className="allocation-block-heading"><span className="allocation-step-number">04</span><h3>Allocation check {alignment.blocking ? `· ${alignment.blocking} issues to fix` : '· ready to review'}</h3></div>
           <p><b>{alignment.requested_units}</b> ordered units · <b>{alignment.allocated_units}</b> allocated units</p>
           {alignment.other_loads_ignored>0 && <p>{alignment.other_loads_ignored} other loads in the report are ignored.</p>}
           {!alignment.issues.some(i=>i.code!=='metadata') && <p>Item quantities match. No allocation differences found.</p>}
           {alignment.issues.filter(i=>i.code!=='metadata').map((issue,index)=><p className="review-warning" key={index}><b>{issue.level==='blocking'?'Fix required':'Review'}:</b> {issue.message}<br/><small>{issue.source}</small></p>)}
-          <small>{alignment.note}</small></div>}
+          <small>{alignment.note}</small><div className="desk-table-scroll"><table className="desk-table"><thead><tr><th>Load ID</th><th>Item</th><th>Ordered</th><th>Allocated</th><th>Difference</th></tr></thead><tbody>{alignment.rows?.map((row,i)=><tr key={i} className={row.ordered!==row.allocated?'desk-difference':''}><td>{row.load_id}</td><td>{row.item}</td><td>{row.ordered}</td><td>{row.allocated}</td><td>{row.allocated-row.ordered}</td></tr>)}</tbody></table></div></div>}
         <div className="allocation-finish"><label className="checkbox-label"><input type="checkbox" required disabled={!allocationFile || !alignment || alignmentBusy} checked={reportComplete} onChange={e => setReportComplete(e.target.checked)}/>This allocation report is complete for the released job</label>
         <p className="automatic-note">{isSalesOrder ? 'Summary, QR codes and stickers are created together. Sticker numbering restarts for each load.' : 'Serial picks include Summary and QR codes.'}</p>
         <button disabled={!outboundFile || !allocationFile || !reportComplete || !outboundMetadata || !metadataConfirmed || !alignment || alignment.blocking>0 || alignmentBusy || (isSalesOrder && outboundMetadata.needs_outlet_sequence && !stickerSequence)}>{busy?'Creating final pick…':'Create final pick'}</button></div>
       </fieldset></form>
     </section>}
-    {step === 4 && finalDownload && <section className="final-panel"><div className="eyebrow">STEP 05 · COMPLETE</div><h2>Your final pick is ready</h2><p>{isSalesOrder ? 'Your workbook includes the reconciled allocation, Summary with QR codes and route stickers.' : 'Your workbook includes the reconciled allocation and Summary with QR codes.'}</p><div className="deliverables"><div><b>Summary</b><p>Order and allocated quantities, with actual pick locations.</p></div><div><b>QR codes</b><p>Item and Load ID codes, ready to scan.</p></div>{isSalesOrder && <div><b>Route stickers</b><p>One sticker for every allocated unit.</p></div>}</div><button type="button" onClick={() => triggerBrowserDownload(finalDownload, 'SGL_final_pick.xlsx')}>Download final pick Excel</button></section>}
+    {step===4&&finalDownload&&<section className="desk-final"><div className="section-heading"><div><div className="eyebrow">STEP 05 · COMPLETE</div><h2>Your final pick is ready</h2><p>Final workbook created and retained on this browser.</p></div></div><div className="desk-final-layout"><WorkbookView file={finalWorkbook}/><aside className="desk-inspector"><h3>Job details</h3><dl className="desk-facts"><div><dt>Job</dt><dd>{correctedJob||outboundMetadata?.job_ids.join(', ')||effectiveJobId||'Read workbook'}</dd></div><div><dt>Process</dt><dd>{flowTitles[flow]}</dd></div><div><dt>Arrival</dt><dd>{correctedArrival||outboundMetadata?.arrival_dates.join(', ')||arrivalDate||'Read workbook'}</dd></div></dl><p>{isSalesOrder?'Summary, QR codes and one route sticker for every allocated unit.':'Summary and QR codes. Serial picks do not include route stickers.'}</p><details className="desk-final-files"><summary>Current files</summary>{([['Customer request',request],['Inventory report',inventory],['Item Master',itemMaster],['HighJump file',outboundFile],['Allocation report',allocationFile],['Final pick',finalWorkbook]] as [string,File|undefined][]).filter(([,file])=>!!file).map(([label,file])=><button key={label} type="button" className="text-button" aria-label={`Download ${label}`} onClick={()=>{if(file)triggerBrowserDownload(URL.createObjectURL(file),file.name,true);}}><strong>{label}</strong><small>{file?.name}</small></button>)}</details><details><summary>Activity</summary><p>View the saved file changes and review history on Operations board.</p><button type="button" className="btn-secondary" onClick={()=>void openOperations()}>View saved job history</button></details><button type="button" onClick={()=>triggerBrowserDownload(finalDownload,'SGL_final_pick.xlsx')}>Download final pick Excel</button></aside></div><div className="desk-action-bar"><button type="button" className="btn-secondary" onClick={()=>setStep(3)}>Back to allocation</button><button type="button" className="btn-secondary" onClick={()=>void openOperations()}>Return to Operations board</button></div></section>}
     {error && <p role="alert" className="error">{error}</p>}
+
     {result && <section hidden={step !== 1 && step !== 2} className={step === 2 ? 'export-stage' : 'review-stage'} aria-live="polite">
       {step===2 && <WorkflowNotice title="Ready to prepare the upload">This creates an Excel file. HighJump upload and Körber load release are completed separately in those systems.</WorkflowNotice>}
-      {step === 1 && <div className="section-heading"><div><h2>{result.unresolved ? `${result.unresolved} items need your attention` : 'Your order is ready'}</h2><p>{result.unresolved ? isSalesOrder ? 'Choose stock for the highlighted items, or leave an exclusion reason.' : 'Resolve serial and item issues, or enter an explicit exclusion reason.' : isSalesOrder ? 'Stock selections are ready. Change a selection below or continue to create the HighJump file.' : 'Serial checks passed. Continue to create the HighJump file.'}</p></div><button type="button" disabled={!canExport || busy} onClick={() => setStep(2)}>Continue to HighJump file</button></div>}
-      {isSalesOrder && step===1 && result.rows.some(row=>row.auto_selected) && <WorkflowNotice title="Stock selected automatically">{result.rows.filter(row=>row.auto_selected).length} items use the highest available stock in their selected category. You can change any selection below.</WorkflowNotice>}
+      {step === 1 && <div className="section-heading"><div><h2>{excludedRows.length===result.request_rows&&result.request_rows>0?'No included items remain':result.unresolved ? `${result.unresolved} items need your attention` : 'Your order is ready'}</h2><p>{excludedRows.length===result.request_rows&&result.request_rows>0?'Restore at least one row and resolve its issues before exporting.':result.unresolved ? isSalesOrder ? 'Choose stock for the highlighted items, or leave an exclusion reason.' : 'Resolve serial and item issues, or enter an explicit exclusion reason.' : isSalesOrder ? 'Stock selections are ready. Change a selection below or continue to create the HighJump file.' : 'Serial checks passed. Continue to create the HighJump file.'}</p></div></div>}
+
+      {step===1&&<div className="desk-review-tools"><label>Search serial, item or pallet<input aria-label="Search review items" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Find item, serial or load…"/></label><details className="desk-issues-drawer"><summary>Issues report · {collectIssues(result.rows).length} entries</summary><IssuesPanel issues={collectIssues(result.rows)} download={downloadIssuesReport} busy={busy}/></details><button type="button" className="btn-secondary" disabled={busy||!collectIssues(result.rows).length} onClick={downloadIssuesReport}>Download Issues Excel</button></div>}
+      <nav className="review-filters" aria-label="Filter review items">{([['all','All items'],['attention','Needs attention'],['missing','Missing'],['duplicates','Duplicates'],['attributes','Attributes'],['excluded','Excluded'],['ready','Ready']] as [ReviewFilter,string][]).map(([filter,label])=><button type="button" key={filter} aria-pressed={reviewFilter===filter} onClick={()=>{setReviewFilter(filter);setIssuesOnly(false);}}>{label} ({result.rows.filter(row=>matchesReviewFilter(row,filter)).length})</button>)}</nav>
       <div className="totals">
         <p><b>{result.request_rows}</b> {isSalesOrder ? 'order lines' : 'Request rows'}</p>
         <p><b>{isSalesOrder ? (result.included_ready ?? result.matched) : result.ready}</b> {isSalesOrder ? 'ready' : 'Passed row checks'}</p>
+        <p><b>{loadCount}</b> loads</p>
         {isSalesOrder && <p><b>{result.backordered || 0}</b> stock shortages</p>}
-        <p><b>{isSalesOrder || isMonthEnd ? (result.unresolved ?? (result.request_rows - result.ready)) : (result.request_rows - result.ready)}</b> {isSalesOrder ? `need review · ${result.excluded || 0} excluded` : 'Need review'}</p>
+        <p><b>{result.unresolved ?? (result.request_rows - result.ready)}</b> {isSalesOrder ? `need review · ${result.excluded || 0} excluded` : `Need review · ${result.excluded || 0} excluded`}</p>
       </div>
       {isMonthEnd && result.request_scope?.section_row && <WorkflowNotice title="First request table selected">{result.request_scope.skipped} later records after row {result.request_scope.section_row} in {result.request_scope.sheet} are outside this import. They are not treated as serial requests. This selection is recorded in the output.</WorkflowNotice>}
-      {isMonthEnd && step===1 && result.rows.some(r=>r.status==='not_found') && <div className="allocation-block"><h3>Missing serials</h3><p>{result.rows.filter(r=>r.status==='not_found').length} serials are absent from the inventory. Review them before excluding any rows.</p><label>Reason for excluding all missing serials<input maxLength={1000} value={bulkExclusionReason} onChange={e=>setBulkExclusionReason(e.target.value)}/></label><button type="button" disabled={busy || !bulkExclusionReason.trim()} onClick={()=>excludeMissingSerials()}>Exclude missing serials with this reason</button></div>}
-      {isSalesOrder && step===1 && <LoadPlan rows={result.rows} busy={busy} overrides={routeSequences} apply={next=>runValidation({},undefined,next)}/>}
-      {isSalesOrder && step===1 && <OrderReview aiAvailable={health.ai?.stock_suggestions_available} askAI={askAIStock} rows={result.rows} busy={busy} category={stockCategory} select={applySelectTuple} restore={clearRowDecision} exclude={async (key,reason)=>{await runValidation({...decisions,[key]:{action:'exclude',reason,stock_category:decisions[key]?.stock_category}},result.file_hashes);}} changeCategory={(key,category)=>runValidation({...decisions,[key]:{action:'',stock_category:category}},result.file_hashes)}/>}
-      <div className={`legacy-review ${isSalesOrder?'sales-order-legacy':''}`}>
-      <div className="source-summary">
-        <p><strong>Request</strong> {request?.name} {result.file_hashes?.request && <small>(SHA-256: {result.file_hashes.request.slice(0, 12)}…)</small>}</p>
-        <p><strong>Inventory</strong> {inventory?.name} {result.file_hashes?.inventory && <small>(SHA-256: {result.file_hashes.inventory.slice(0, 12)}…)</small>}</p>
-        {isSalesOrder && <p><strong>Item Master</strong> {itemMaster?.name || (result.item_master_rows ? `Embedded (${result.item_master_rows} items)` : 'Not supplied (default UOM NOS, no variant expansion)')}</p>}
-        <p><strong>Report download dates</strong> {result.inventory_report_dates.join(' · ') || 'Not supplied in report'}</p>
-      </div>
-      <label className="filter"><input type="checkbox" checked={issuesOnly} onChange={event => setIssuesOnly(event.target.checked)}/> Show rows needing review</label>
-      <label className="search">Search {isSalesOrder ? 'Load ID, outlet, item or stock' : 'serial, item or pallet'}<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search results"/></label>
-      <p className="result-count">Showing {activeRows.length} active rows ({excludedRows.length} excluded) of {result.request_rows} total rows · {result.inventory_rows.toLocaleString()} inventory rows checked</p>
-      <div className="table"><table><thead><tr>
-        <th>Source (Workbook · Sheet · Row)</th>
-        <th>{isSalesOrder ? 'Load ID / Outlet' : 'Serial'}</th>
-        <th>{isSalesOrder ? 'Item / Qty / Row Type' : 'Item'}</th>
-        <th>Validation Status &amp; Reason</th>
-        <th>{isSalesOrder ? 'Inventory Tuples &amp; Operator Resolution' : 'Inventory details'}</th>
-      </tr></thead><tbody>
-        {activeRows.map((row, index) => {
-          const rowKey = row.row_key || `${row.sheet}:${row.row}:${row.item}:${index}`;
-          const isFlagged = row.status !== 'matched' || row.issues.length > 0;
-          return <tr key={rowKey}>
-            <td>
-              {row.source_workbook ? `${row.source_workbook} · ` : ''}{row.sheet} · row {row.row}
-            </td>
-            <td>{isSalesOrder ? `${row.serial}${row.outlet ? ` (${row.outlet})` : ''}` : (row.serial || 'Empty')}</td>
-            <td>
-              <strong>{row.item}</strong>
-              {isSalesOrder && row.qty ? ` · Qty ${row.qty} ${row.uom || 'NOS'}` : ''}
-              {isSalesOrder && <div><small>
-                {row.is_variant
-                  ? `Generated variant (parent row ${row.parent_row} · ${row.variant_of})`
-                  : 'Original request row'}
-              </small></div>}
-            </td>
-            <td className={row.status === 'matched' ? 'ok' : 'review'}>
-              <div><strong>{labels[row.status] || row.status}</strong></div>
-              {row.actionable_reason && <div><small>{row.actionable_reason}</small></div>}
-              {isSalesOrder && row.stock_before_line !== null && row.stock_before_line !== undefined && (
-                <div><small>Shared tuple stock: {row.stock_before_line} before → {row.stock_after_line} after</small></div>
-              )}
-              {row.issues.map(issue => <div className="review" key={issue}>{issue}</div>)}
-              {row.warnings?.map(warning=><div className="review-warning" key={warning}>{warning}</div>)}
-            </td>
-            <td>
-              {!isSalesOrder && <>
-                {row.candidates.map(candidate => <div key={candidate.row}>{candidate.pallet} · row {candidate.row}<details><summary>Inventory attributes</summary>{candidate.attributes?.map((value,i)=><div key={i}><small>{['Color','Size','Style','Supplier','Plant','Client So','Client So Line','Po Cust Dec','Customer Ref Number','Item Id','Invoice Number 1'][i]}: {value}</small></div>)}</details></div>)}
-                {isMonthEnd && <><p>Load ID: <b>{row.load_id || 'Missing'}</b> · {row.outlet} · Job {row.job_id || 'Missing'}</p><label>Exclusion reason<input maxLength={1000} value={draftReasons[rowKey] || ''} onChange={e=>setDraftReasons({...draftReasons,[rowKey]:e.target.value})}/></label><button type="button" disabled={busy || !draftReasons[rowKey]?.trim()} onClick={()=>applyExcludeRow(rowKey)}>Exclude row</button></>}
-                {row.suggestions.map(suggestion => <div key={suggestion.row}>Leading-zero difference: {suggestion.serial} · {suggestion.item} · row {suggestion.row}</div>)}
-              </>}
-              {isSalesOrder && <>
-                <label>Line stock category<select disabled={busy} value={decisions[rowKey]?.stock_category || stockCategory} onChange={e => runValidation({...decisions, [rowKey]: {action: '', stock_category: e.target.value}}, result.file_hashes)}>
-                  <option value="normal">Normal</option><option value="online">Online</option><option value="other">Other</option>
-                </select></label>
-                {row.candidates.map(candidate => {
-                  const tKey = candidate.tuple_key || String(candidate.row);
-                  const diffs = candidate.differing_attributes || [];
-                  return <div key={tKey} className={`candidate-card ${candidate.selected ? 'selected-tuple' : ''}`}>
-                    <div>
-                      <strong>{candidate.eligible ? 'Selected category' : 'Other category / incomplete'}</strong>
-                      {candidate.selected ? ' ✓ Selected' : ''} · Unalloc: <b>{candidate.unallocated_qty}</b> (Total avail: {candidate.total_available_qty})
-                    </div>
-                    <div><small>
-                      Attrs: {candidate.attributes?.join(' | ')}
-                    </small></div>
-                    {diffs.length > 0 && <div><small className="review">
-                      Differs on: {diffs.map(d => `${d.name}=${d.value}`).join(', ')}
-                    </small></div>}
-                    <div><small>Source rows ({candidate.source_row_count}): {formatRowRange(candidate.source_rows)}</small></div>
-                    {candidate.eligible && (row.base_status === 'ambiguous_attributes' || row.candidates.filter(c => c.eligible && c.standard_catalog).length > 1) && (
-                      <button type="button" className="btn-small" disabled={busy || candidate.selected}
-                        onClick={() => applySelectTuple(rowKey, tKey)}>
-                        {candidate.selected ? 'Tuple selected' : `Select tuple (${candidate.attributes?.[1]} · ${candidate.attributes?.[3]})`}
-                      </button>
-                    )}
-                  </div>;
-                })}
-                {!row.candidates.length && <div><small>0 matching rows in Inventory Report</small></div>}
-                {(isFlagged || row.resolution) && <div className="resolution-actions">
-                  <input type="text" placeholder="Required reason to exclude (or note for selection)"
-                    value={draftReasons[rowKey] ?? (row.resolution?.reason || '')}
-                    onChange={e => setDraftReasons({...draftReasons, [rowKey]: e.target.value})}/>
-                  <div className="resolution-buttons">
-                    <button type="button" className="btn-exclude" disabled={busy} onClick={() => applyExcludeRow(rowKey)}>
-                      Exclude row
-                    </button>
-                    {row.resolution && (
-                      <button type="button" className="btn-secondary" disabled={busy} onClick={() => clearRowDecision(rowKey)}>
-                        Reset decision
-                      </button>
-                    )}
-                  </div>
-                </div>}
-              </>}
-            </td>
-          </tr>;
-        })}
-        {!activeRows.length && <tr><td colSpan={5}>No active rows match these filters.</td></tr>}
-      </tbody></table></div>
-
-      {(isSalesOrder || isMonthEnd) && excludedRows.length > 0 && <div className="excluded-section">
-        <h3>Excluded Request Rows ({excludedRows.length})</h3>
-        <div className="table"><table><thead><tr>
-          <th>Source (Workbook · Sheet · Row)</th>
-          <th>Load ID / Outlet</th>
-          <th>Item / Qty / Row Type</th>
-          <th>Initial Status</th>
-          <th>Exclusion Reason &amp; Action</th>
-        </tr></thead><tbody>
-          {excludedRows.map(row => {
-            const rowKey = row.row_key!;
-            return <tr key={rowKey}>
-              <td>{row.source_workbook} · {row.sheet} · row {row.row}</td>
-              <td>{row.serial} ({row.outlet})</td>
-              <td>
-                <strong>{row.item}</strong> · Qty {row.qty} {row.uom}
-                <div><small>{row.is_variant ? `Generated variant (parent row ${row.parent_row} · ${row.variant_of})` : 'Original request row'}</small></div>
-              </td>
-              <td className="review">{labels[row.base_status || ''] || row.base_status}</td>
-              <td>
-                <div><strong>Reason:</strong> {row.resolution?.reason}</div>
-                <button type="button" className="btn-secondary" disabled={busy} onClick={() => clearRowDecision(rowKey)}>
-                  Restore row to review
-                </button>
-              </td>
-            </tr>;
-          })}
-        </tbody></table></div>
-      </div>}
-
-      {isSalesOrder && result.summary_by_load && result.summary_by_item && <div className="summaries-grid">
-        <div>
-          <h3>Quantities by Load ID</h3>
-          <div className="table"><table><thead><tr>
-            <th>Load ID</th><th>Req Qty (Rows)</th><th>Included Qty (Rows)</th><th>Excluded Qty (Rows)</th>
-          </tr></thead><tbody>
-            {result.summary_by_load.map(s => <tr key={s.key}>
-              <td>{s.key}</td>
-              <td>{s.requested_qty} ({s.requested_rows})</td>
-              <td className="ok">{s.included_qty} ({s.included_rows})</td>
-              <td className={s.excluded_qty > 0 ? 'review' : ''}>{s.excluded_qty} ({s.excluded_rows})</td>
-            </tr>)}
-          </tbody></table></div>
-        </div>
-        <div>
-          <h3>Quantities by Item Code</h3>
-          <div className="table"><table><thead><tr>
-            <th>Item Code</th><th>Req Qty (Rows)</th><th>Included Qty (Rows)</th><th>Excluded Qty (Rows)</th>
-          </tr></thead><tbody>
-            {result.summary_by_item.map(s => <tr key={s.key}>
-              <td>{s.key}</td>
-              <td>{s.requested_qty} ({s.requested_rows})</td>
-              <td className="ok">{s.included_qty} ({s.included_rows})</td>
-              <td className={s.excluded_qty > 0 ? 'review' : ''}>{s.excluded_qty} ({s.excluded_rows})</td>
-            </tr>)}
-          </tbody></table></div>
-        </div>
-      </div>}
-
-      </div>
+      {!isSalesOrder&&step===1&&<SerialReview noIncluded={allRows.length>0&&excludedRows.length===allRows.length} excludedRows={excludedRows} rows={result.rows.filter(row=>matchesReviewFilter(row,reviewFilter)&&`${row.serial} ${row.item} ${row.load_id} ${row.candidates.map(c=>c.pallet).join(' ')}`.toLowerCase().includes(search.toLowerCase()))} busy={busy} bulkReason={bulkExclusionReason} onBulkReason={setBulkExclusionReason} excludeMissing={excludeMissingSerials} restore={clearRowDecision} exclude={async(key,reason)=>{await runValidation({...decisions,[key]:{action:'exclude',reason}},result.file_hashes);}}/>}
+      {isSalesOrder && step===1 && <details className="desk-secondary"><summary>Load IDs and outlet sequences</summary><LoadPlan rows={result.rows} busy={busy} overrides={routeSequences} apply={next=>runValidation({},undefined,next)}/></details>}
+      {isSalesOrder && step===1 && <OrderReview externalFilter aiAvailable={health.ai?.stock_suggestions_available} askAI={askAIStock} rows={filteredReviewRows} busy={busy} category={stockCategory} select={applySelectTuple} restore={clearRowDecision} exclude={async (key,reason)=>{await runValidation({...decisions,[key]:{action:'exclude',reason,stock_category:decisions[key]?.stock_category}},result.file_hashes);}} changeCategory={(key,category)=>runValidation({...decisions,[key]:{action:'',stock_category:category}},result.file_hashes)}/>}
+      {step===1&&<div className="desk-review-footer"><p>{canExport?'Included rows are ready for the HighJump workbook.':excludedRows.length===allRows.length?'Restore an included row before exporting.':`${result.unresolved??(result.request_rows-result.ready)} items need attention before export.`}</p><button type="button" disabled={!canExport||busy} onClick={()=>setStep(2)}>Continue to HighJump file</button></div>}
       <form className="outbound-form" hidden={step !== 2} onSubmit={exportWorkbook}>
+        <div className="export-check-summary" aria-label="Export quantities"><p><small>Requested rows</small><b>{result.request_rows}</b></p><p><small>Included rows</small><b>{result.request_rows-excludedRows.length}</b></p><p><small>Excluded rows</small><b>{excludedRows.length}</b></p><p><small>Loads</small><b>{loadCount}</b></p><p><small>Pick type</small><b>{flowTitles[flow]}</b></p><p><small>Template</small><b>{isMonthEnd?(monthEndTemplate==='company_5'?'5-letter CUST_PART':'4-letter Pallet'):isSalesOrder?stockCategory:'Barcode serial pick'}</b></p></div>
         <div className="eyebrow">STEP 03</div>
         <h2>{isSalesOrder ? 'Ready for HighJump' : 'Outbound Excel'}</h2>
         <p>{isSalesOrder
           ? 'Confirm the order details, then download the file to upload to HighJump.'
-          : 'Export rechecks serials and inventory. Only validated, included rows are exported; excluded Month End rows are listed with their reasons.'}</p>
-        <fieldset disabled={busy}><div className="files">
+          : 'Export rechecks serials and inventory. Only validated, included rows are exported; excluded rows are listed with their reasons.'}</p>
+        <fieldset disabled={busy} className="desk-export-grid"><div className="files desk-export-fields">
           <label>Delivery date<input required type="date" value={deliveryDate} onChange={e => {
-            const value = e.target.value; setDeliveryDate(value);
-            setWeek(isoWeekFromDate(value));
+            const value = e.target.value; manualField('deliveryDate',value);
+            manualField('week',isoWeekFromDate(value));
           }}/></label>
-          <label>Arrival date<input required type="date" value={arrivalDate} onChange={e => setArrivalDate(e.target.value)}/></label>
-          <label>Week number<input required type="number" min="1" max="53" step="1" value={week} onChange={e => setWeek(e.target.value)}/><small>{!deliveryDate?'Choose a delivery date to calculate the week.':week && week!==isoWeekFromDate(deliveryDate)?'Manually adjusted. Changing the delivery date recalculates the week.':'Calculated from delivery date (ISO week). You can change it if needed.'}</small></label>
+          <label>Arrival date<input required type="date" value={arrivalDate} onChange={e => manualField('arrivalDate',e.target.value)}/></label>
+          <label>Week number<input required type="number" min="1" max="53" step="1" value={week} onChange={e => manualField('week',e.target.value)}/><small>{!deliveryDate?'Choose a delivery date to calculate the week.':week && week!==isoWeekFromDate(deliveryDate)?'Manually adjusted. Changing the delivery date recalculates the week.':'Calculated from delivery date (ISO week). You can change it if needed.'}</small></label>
           <label>Pick label{isSalesOrder ? <select value={pickLabel} onChange={e => setPickLabel(e.target.value)}>{['ROUTE PICK','COLOMBO URGENT','ONLINE ORDER','URGENT ORDERS','CUSTOMER PICK UP','SOLAR DELIVERY','SPECIAL ORDER','MONTH END'].map(label => <option key={label}>{label}</option>)}</select> : <input required maxLength={100} value={pickLabel} onChange={e => setPickLabel(e.target.value)}/>}</label>
           {isSalesOrder && <>
-            <label>Route<input required={sourceMetadata.route.needsInput} maxLength={100} placeholder={sourceMetadata.route.needsInput?'Enter the route':'Keep routes from request'} value={effectiveRoute} onChange={e => setRoute(e.target.value)}/><small>{sourceMetadata.route.needsInput?'Some rows have no route, or the same load has conflicting routes. Enter the correct route.':route?'Your entered route will be used.':`Read from request: ${sourceMetadata.route.values.join(', ')}. No need to type it again.`}</small></label>
-            <label>Job ID<input required={sourceMetadata.job.needsInput} maxLength={100} placeholder="Enter the Job ID" value={effectiveJobId} onChange={e => setJobId(e.target.value)}/><small>{sourceMetadata.job.needsInput?'Job ID is missing or conflicting inside the request. Enter the correct value.':jobId?'Your entered Job ID will be used.':'Read from the request workbook. The filename is not used.'}</small></label>
+            <label>Route<input required={sourceMetadata.route.needsInput} maxLength={100} placeholder={sourceMetadata.route.needsInput?'Enter the route':'Keep routes from request'} value={effectiveRoute} onChange={e => manualField('route',e.target.value)}/><small>{sourceMetadata.route.needsInput?'Some rows have no route, or the same load has conflicting routes. Enter the correct route.':route?'Your entered route will be used.':`Read from request: ${sourceMetadata.route.values.join(', ')}. No need to type it again.`}</small></label>
+            <label>Job ID<input required={sourceMetadata.job.needsInput} maxLength={100} placeholder="Enter the Job ID" value={effectiveJobId} onChange={e => manualField('jobId',e.target.value)}/><small>{sourceMetadata.job.needsInput?'Job ID is missing or conflicting inside the request. Enter the correct value.':jobId?'Your entered Job ID will be used.':'Read from the request workbook. The filename is not used.'}</small></label>
           </>}
         </div>
-        {(isSalesOrder || isMonthEnd) && <div className="catalogue-setup"><h3>Check before exporting</h3><p>Job ID: <b>{effectiveJobId || 'Not set'}</b> · Route: <b>{effectiveRoute || (sourceMetadata.route.needsInput?'Not set':sourceMetadata.route.values.join(', '))}</b></p><p>Delivery: <b>{deliveryDate || 'Not set'}</b> · Arrival: <b>{arrivalDate || 'Not set'}</b> · Week: <b>{week || 'Not set'}</b></p>
+        <aside className="desk-export-summary"><h3>Export summary</h3><p>{flowTitles[flow]}</p><dl className="desk-facts"><div><dt>Included rows</dt><dd>{result.request_rows-excludedRows.length}</dd></div><div><dt>Excluded rows</dt><dd>{excludedRows.length}</dd></div><div><dt>Loads</dt><dd>{loadCount}</dd></div></dl><div className="desk-table-scroll"><table className="desk-table"><thead><tr><th>Load ID</th><th>Included rows</th></tr></thead><tbody>{[...new Set(result.rows.filter(r=>r.status!=='excluded').map(r=>r.load_id).filter(Boolean))].map(load=><tr key={load}><td>{load}</td><td>{result.rows.filter(r=>r.status!=='excluded'&&r.load_id===load).length}</td></tr>)}</tbody></table></div><p>Creates the workbook for upload. HighJump upload and Körber release are completed separately.</p></aside>
+        {<div className="catalogue-setup"><h3>Check before exporting</h3><p>Job ID: <b>{effectiveJobId || 'Not set'}</b> · Route: <b>{effectiveRoute || (sourceMetadata.route.needsInput?'Not set':sourceMetadata.route.values.join(', '))}</b></p><p>Delivery: <b>{deliveryDate || 'Not set'}</b> · Arrival: <b>{arrivalDate || 'Not set'}</b> · Week: <b>{week || 'Not set'}</b></p>
           {arrivalDate && Math.abs(Date.now()-Date.parse(arrivalDate))/86400000>366 && <p className="review-warning">Arrival date is more than a year from today. Check that this is not an old template value.</p>}
           {result.rows.some(r=>r.job_id && jobId && r.job_id!==jobId) && <p className="review-warning">The Job ID entered here differs from the request. Your entered value will be used.</p>}
           <label className="checkbox-label"><input required type="checkbox" checked={detailsConfirmed} onChange={e=>setDetailsConfirmed(e.target.checked)}/>I confirm the Job ID, route and dates for this order</label></div>}
-        <div className="export-buttons">
-          <button type="submit" disabled={!canExport || ((isSalesOrder || isMonthEnd) && !detailsConfirmed)}>{busy ? 'Processing…' : 'Download HighJump Excel'}</button>
+        <div className="export-buttons"><button type="button" className="btn-secondary" onClick={()=>setStep(1)}>Back to review</button>
+          <button type="submit" disabled={!canExport || !detailsConfirmed}>{busy ? 'Processing…' : 'Download HighJump Excel'}</button>
           {hasFinalPick && outboundFile && <button type="button" className="btn-secondary" onClick={() => setStep(3)}>Load released? Add allocation</button>}
           {isSalesOrder && (
             <button type="button" className="btn-secondary" disabled={busy} onClick={downloadReviewReport}>

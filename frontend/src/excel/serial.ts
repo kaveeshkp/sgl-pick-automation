@@ -7,7 +7,7 @@ export function monthEndTemplate(options: Data) {
 }
 export function serialRequestScope(request: Input, flow: string, options: Data = {}) {
   const monthEnd = flow === "month_end" && options.month_end_workflow === "true";
-  const records = table(request, ["serial", "item code"], {serial1: "serial", ...(flow === "barcode" || monthEnd ? {qty: "req qty", "item qty": "req qty"} : {}), ...(monthEnd ? {serials: "serial", location: "req location", "de location": "req location", "route seq": "route sq"} : {})});
+  const records = table(request, ["serial", "item code"], {serial1: "serial", ...(flow === "barcode" || monthEnd ? {qty: "req qty", "item qty": "req qty"} : {}), ...(flow==='barcode'?{item:'item code','pick location':'req location','requested location':'req location','load id':'approved no',serials:'serial','route seq':'route sq'}:{}), ...(monthEnd ? {serials: "serial", location: "req location", "de location": "req location", "route seq": "route sq"} : {})});
   const index = monthEnd ? records.findIndex(r => text(r.values["item code"]).toLowerCase() === "item code" && text(r.values["approved no"]).toLowerCase() === "approved no") : -1;
   if (index >= 0 && options.month_end_request_section !== "first")
     fail(`Another request table starts at ${records[index].sheet} row ${records[index].row}. Choose 'Use first request table only' to review the original serial section. The later section is not imported automatically.`);
@@ -19,8 +19,12 @@ export function serialRequests(request: Input, flow: string, options: Data = {})
   return serialRequestScope(request,flow,options).records.map(r => ({...r, values: {
     ...r.values,
     ...(flow === "barcode" ? {
-      "approved no": text(options.barcode_load_id) || r.values["approved no"],
+      "approved no": text(options.barcode_load_id) || r.values["approved no"] ||
+        (text(r.values['req location']) && /^[1-9]\d*$/.test(text(options.barcode_route_sequence)||text(r.values['route sq'])) && options.barcode_load_date
+          ? `${text(r.values['req location']).toUpperCase().slice(0,5)}-${options.barcode_load_date.slice(2).replaceAll('-','')}-${text(options.barcode_route_sequence)||text(r.values['route sq'])}` : ''),
       "job id": text(options.barcode_job_id) || r.values["job id"],
+      route: text(options.barcode_route) || r.values.route,
+      ...(options.barcode_outlet==='none'?{'req location':'NO-OUTLET'}:{}),
     } : {}),
     ...(monthEnd ? {
       "job id": text(options.month_end_job_id) || r.values["job id"],
@@ -40,8 +44,9 @@ export function matchSerials(
 ): Data {
   if (!["barcode", "month_end"].includes(flow)) fail("Unsupported pick type");
   const monthEnd = flow === "month_end" && options.month_end_workflow === "true";
+  const serialWorkflow=monthEnd || (flow==='barcode'&&options.barcode_workflow==='true');
   let exclusions: Data = {};
-  if (monthEnd && options.serial_exclusions) {
+  if (serialWorkflow && options.serial_exclusions) {
     try { exclusions = typeof options.serial_exclusions === "string" ? JSON.parse(options.serial_exclusions) : options.serial_exclusions; }
     catch { fail("Invalid serial exclusions"); }
     if (!exclusions || typeof exclusions !== "object" || Array.isArray(exclusions)) fail("Invalid serial exclusions");
@@ -74,7 +79,7 @@ export function matchSerials(
     }
   }
   for (const r of requests) {
-    if (monthEnd && exclusions[serialRowKey(r)]) continue;
+    if (serialWorkflow && exclusions[serialRowKey(r)]) continue;
     const s = text(r.values.serial);
     counts.set(s, (counts.get(s) || 0) + 1);
   }
@@ -133,8 +138,9 @@ export function matchSerials(
       serial,
       ...((flow === "barcode" || monthEnd) && options.confirm_leading_zeros === "true" ? {matched_serial: matches.length === 1 ? text(matches[0].values["supplier hu"]) : ""} : {}),
       item: text(v["item code"]),
+      ...(flow === "barcode" && options.review_metadata === "true" ? {load_id:text(v["approved no"]),job_id:text(v["job id"]),outlet:text(v["req location"]),route:text(v.route),qty:text(v["req qty"])} : {}),
       status: reason ? "excluded" : status,
-      ...(monthEnd ? {row_key: serialRowKey(r), load_id: text(v["approved no"]), outlet: text(v["req location"]), route: text(v.route), job_id: text(v["job id"]), qty: text(v["req qty"]), base_status: status, resolution: reason ? {action: "exclude", reason} : null, warnings: status === "matched" && text(matches[0].values.color) === "0" ? ["Inventory Color is 0. Review the source attributes before exporting; the source value will be preserved."] : []} : {}),
+      ...(serialWorkflow ? {row_key: serialRowKey(r), load_id: text(v["approved no"]), outlet: text(v["req location"]), route: text(v.route), job_id: text(v["job id"]), qty: text(v["req qty"]), base_status: status, resolution: reason ? {action: "exclude", reason} : null, warnings: status === "matched" && text(matches[0].values.color) === "0" ? ["Inventory Color is 0. Review the source attributes before exporting; the source value will be preserved."] : []} : {}),
       suggestions,
       issues,
       candidates: matches.map((m) => ({
@@ -148,8 +154,8 @@ export function matchSerials(
       })),
     };
   });
-  if (monthEnd && Object.keys(exclusions).some(key => !result.some(r => r.row_key === key))) fail("Exclusion does not belong to this request; review the current files again");
-  if (monthEnd) {
+  if (serialWorkflow && Object.keys(exclusions).some(key => !result.some(r => r.row_key === key))) fail("Exclusion does not belong to this request; review the current files again");
+  if (serialWorkflow) {
     const selected = new Map<string, number>();
     for (const r of result) {
       if (r.status !== "matched") continue;
@@ -174,6 +180,6 @@ export function matchSerials(
       ),
     ].sort(),
     rows: result,
-    ...(monthEnd ? {excluded: result.filter(r => r.status === "excluded").length, unresolved: result.filter(r => r.status !== "excluded" && (r.status !== "matched" || r.issues.length)).length, included_ready: result.filter(r => r.status === "matched" && !r.issues.length).length, request_scope: {sheet:scope!.sheet, section_row:scope!.section_row, skipped:scope!.skipped}} : {}),
+    ...(serialWorkflow ? {excluded: result.filter(r => r.status === "excluded").length, unresolved: result.filter(r => r.status !== "excluded" && (r.status !== "matched" || r.issues.length)).length, included_ready: result.filter(r => r.status === "matched" && !r.issues.length).length,...(scope?{request_scope: {sheet:scope.sheet, section_row:scope.section_row, skipped:scope.skipped}}:{})} : {}),
   };
 }

@@ -12,7 +12,8 @@ export async function finalPick(
 ) {
   const includeStickers = !["barcode", "month_end"].includes(options.pick_flow);
   const isMonthEnd = options.pick_flow === "month_end";
-  const pallets = isMonthEnd ? monthEndPallets(outbound) : null;
+  const serialPick=isMonthEnd||options.pick_flow==='barcode';
+  const pallets = serialPick ? monthEndPallets(outbound) : null;
   if (options.report_complete !== "true")
     fail("Confirm the allocation report is complete for this job");
   const wb = new ExcelJS.Workbook();
@@ -71,7 +72,7 @@ export async function finalPick(
     const attrs = Array.from({ length: 11 }, (_, i) =>
         text(r[`GEN_ATTRIBUTE_VALUE${i + 1}`]),
       ),
-      key = isMonthEnd ? JSON.stringify([load,item]) : JSON.stringify([load, item, attrs]),
+      key = serialPick ? JSON.stringify([load,item]) : JSON.stringify([load, item, attrs]),
       pair = JSON.stringify([load, item]);
     if (!demand.has(key)) demand.set(key, { load, item, attrs, qty: 0, attributeValues: attrs.map(()=>new Set<string>()) });
     attrs.forEach((value,i)=>demand.get(key)!.attributeValues[i].add(value));
@@ -80,7 +81,7 @@ export async function finalPick(
     tuples.get(pair)!.add(JSON.stringify(attrs));
   }
   if (!demand.size) fail("Outbound workbook has no demand");
-  if (!isMonthEnd && [...tuples.values()].some((set) => set.size > 1))
+  if (!serialPick && [...tuples.values()].some((set) => set.size > 1))
     fail(
       "Allocation cannot distinguish multiple attribute tuples for the same load/item",
     );
@@ -123,6 +124,8 @@ export async function finalPick(
   }
   if (options.pick_flow === "month_end" && !matchingLoads)
     fail("This allocation report contains none of the Month End Load IDs. Add the report for this job.");
+  if(options.pick_flow==='barcode'&&!matchingLoads)
+    fail('This allocation report contains none of the Barcode Load IDs. Add the report for this job.');
   for (const name of ["Sheet1", "Summary", "Sticker", "Allocation Data", ...(isMonthEnd ? ["Month End Review"] : [])]) {
     const s = wb.getWorksheet(name);
     if (s) wb.removeWorksheet(s.id);
@@ -163,7 +166,7 @@ export async function finalPick(
   let orderedTotal = 0,
     allocatedTotal = 0;
   for (const { load, item, attrs, qty, attributeValues } of demand.values()) {
-    const displayAttrs = isMonthEnd ? attributeValues.map((values:Set<string>)=>[...values].join(" / ")) : attrs;
+    const displayAttrs = serialPick ? attributeValues.map((values:Set<string>)=>[...values].join(" / ")) : attrs;
     grouped.addRow([load, item, displayAttrs[0], displayAttrs[1], qty]);
     const pair = JSON.stringify([load, item]),
       actual = allocated.get(pair) || 0;

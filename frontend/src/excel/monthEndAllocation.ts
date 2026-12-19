@@ -13,7 +13,7 @@ export function monthEndPallets(input: Input) {
   }
   return groups;
 }
-// Shared by allocation review and export. Different source attributes require
+// Shared by Month End/Barcode allocation review and export. Different source attributes require
 // an actual HU/pallet match, rather than assigning allocation to a first tuple.
 export function checkMonthEndHU(groups: ReturnType<typeof monthEndPallets>, key:string, r:Data, qty:number) {
   if (!qty) return "";

@@ -4,6 +4,7 @@ import { ArrowsClockwise } from '@phosphor-icons/react/dist/csr/ArrowsClockwise'
 import { UploadSimple } from '@phosphor-icons/react/dist/csr/UploadSimple';
 import { CheckCircle } from '@phosphor-icons/react/dist/csr/CheckCircle';
 import { CaretRight } from '@phosphor-icons/react/dist/csr/CaretRight';
+import { DownloadSimple } from '@phosphor-icons/react/dist/csr/DownloadSimple';
 
 type Props = {
   salesOrder: boolean;
@@ -94,6 +95,7 @@ function FileTile({
             }}
           />
         </label>
+        {file&&<button type="button" className="btn-secondary desk-file-download" aria-label={`Download ${title}`} onClick={()=>{const url=URL.createObjectURL(file),anchor=document.createElement('a');anchor.href=url;anchor.download=file.name;anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}><DownloadSimple size={15} aria-hidden="true"/>Download</button>}
         {extra}
       </div>
     </div>
@@ -104,7 +106,7 @@ export function SourceFiles(p: Props) {
     !!p.inventory && Date.now() - p.inventory.lastModified > 86400000;
   return (
     <>
-      <div className={`source-file-grid ${p.salesOrder ? "" : "two-files"}`}>
+      <div className="desk-sources"><h3>Source files</h3><div className={`source-file-grid ${p.salesOrder ? "" : "two-files"}`}>
         <FileTile
           title="Customer request"
           file={p.request}
@@ -158,8 +160,9 @@ export function SourceFiles(p: Props) {
           Körber export is available.
         </p>
       )}
+      </div>
       {p.salesOrder && (
-        <>
+        <aside className="desk-setup"><h3>Job setup</h3>
           <div className="source-order-options">
             <div
               className="source-stock-control"
@@ -283,7 +286,7 @@ export function SourceFiles(p: Props) {
               )}
             </div>
           </details>
-        </>
+        </aside>
       )}
     </>
   );

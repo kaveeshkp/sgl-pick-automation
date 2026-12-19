@@ -173,7 +173,8 @@ export async function outbound(
   } else {
     const result = matchSerials(request, inventory, flow, options);
     const monthEnd = flow === "month_end" && options.month_end_workflow === "true";
-    if (!result.request_rows || (monthEnd ? result.unresolved > 0 || !result.included_ready : result.matched !== result.request_rows))
+    const serialWorkflow=monthEnd||(flow==='barcode'&&options.barcode_workflow==='true');
+    if (!result.request_rows || (serialWorkflow ? result.unresolved > 0 || !result.included_ready : result.matched !== result.request_rows))
       fail("Resolve all serial and item matching issues before exporting");
     const records = serialRequests(request, flow, options),
       used = new Set<string>(),
@@ -184,7 +185,7 @@ export async function outbound(
         load = text(v["approved no"]),
         job = text(v["job id"]),
         candidate = row.candidates[0];
-      if (monthEnd && row.status === "excluded") {excluded.push(row); continue;}
+      if (serialWorkflow && row.status === "excluded") {excluded.push(row); continue;}
       if (!load || !job)
         fail(`Load ID and Job ID required at row ${records[i].row}`);
       if (!decimal(v["req qty"]).eq(1))

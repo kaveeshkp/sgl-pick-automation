@@ -16,6 +16,8 @@ Node.js 22 and npm only. From the repository root:
 
 To try the complete app in Antigravity before deployment, install frontend and Worker dependencies once, then run `npm run dev:local`. Open `http://127.0.0.1:18790` and sign in with the localhost-only account `preview@example.test` / `test`. The launcher builds the app, starts the Node gateway and local Worker, and uses a separate local D1 store under ignored `tmp/antigravity-preview`. It does not use or change live Cloudflare data. A changed local password is retained. Stop the terminal with Ctrl+C.
 
+Stop the local preview before running `npm ci` again. On Windows, a running Worker uses `esbuild.exe`; reinstalling while it is running can fail with `EPERM unlink`. The launcher stops its own Worker process tree on exit to release these files. Run commands from the repository root, not from `frontend`.
+
 ```powershell
 npm --prefix frontend ci
 npm run build
@@ -57,4 +59,8 @@ Before pushing, stage only intended files, run `npm run check:repository` and re
 - [Sales Order logic](docs/sales-order-final-logic.md)
 - [Workbook mapping evidence](docs/sales-order-mapping.md)
 - [Month End workflow and verified company sample](docs/month-end-pick.md)
+- [Saved jobs, templates and review filters](docs/workspace.md)
+- [Operations board and job details](docs/operations.md)
+- [Operations Desk interface](docs/operations-desk.md)
+- [File checks and Issues Excel reports](docs/issues.md)
 - [Security](SECURITY.md)

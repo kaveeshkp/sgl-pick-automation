@@ -28,7 +28,7 @@ export function JobHistory({owner, revision, busy, resume}: {owner:string; revis
     catch(e){setError(e instanceof Error?e.message:String(e));}
   }
   return <details className="job-history" open={open} onToggle={e=>setOpen(e.currentTarget.open)}>
-    <summary>Recent jobs <span>Saved on this browser</span></summary>
+    <summary>Generated files archive <span>Saved on this browser</span></summary>
     <p className="history-note">Last 10 jobs with generated files. Download the originals or continue from a saved HighJump file. These files stay on this browser; clearing browser data removes them.</p>
     {error && <p role="alert" className="review-warning">{error}</p>}
     {loading ? <p role="status">Loading saved jobs…</p> : !jobs.length ? <p>No saved jobs yet. Your next generated HighJump or final pick file will appear here.</p> :

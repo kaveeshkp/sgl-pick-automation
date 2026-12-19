@@ -11,7 +11,18 @@ const persist=path.join(root,'tmp/antigravity-preview'),base='http://127.0.0.1:1
 const env={...process.env,...settings.vars,SGL_LOCAL_PREVIEW:'true',PORT:'18790',WORKER_API_URL:'http://127.0.0.1:18789',WRANGLER_SEND_METRICS:'false'};
 const check=process.argv.includes('--check'),children=[];
 let stopping=false;
-function stop(){if(stopping)return;stopping=true;for(const child of children)child.kill();}
+function stop(){
+  if(stopping)return;stopping=true;
+  for(const child of children){
+    if(child.exitCode!==null||child.signalCode!==null)continue;
+    if(process.platform==='win32'){
+      // Wrangler launches another Node CLI, esbuild and workerd. Terminating
+      // only its wrapper can leave executables locked during the next npm ci.
+      try{execFileSync('taskkill.exe',['/PID',String(child.pid),'/T','/F'],{stdio:'ignore',windowsHide:true});}
+      catch{child.kill();}
+    }else child.kill();
+  }
+}
 function cli(args){execFileSync(process.execPath,[wrangler,...args,'--config',config],{cwd:worker,env,stdio:'pipe'});}
 function start(args,cwd=root){const child=spawn(process.execPath,args,{cwd,env,stdio:'inherit'});children.push(child);return child;}
 try{

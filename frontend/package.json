@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc && vite build",
-    "test": "node --experimental-strip-types --test ../tests/isoWeek.test.mjs ../tests/requestMetadata.test.mjs ../tests/browserExcel.test.mjs ../tests/excel-contract.test.mjs ../tests/routeSequence.test.mjs ../tests/rememberedEmail.test.mjs"
+    "test:workspace:browser": "node ../tests/workspace-browser.cjs",
+    "test:operations:browser": "node ../tests/operations-browser.cjs",
+    "test": "node --experimental-strip-types --test ../tests/isoWeek.test.mjs ../tests/requestMetadata.test.mjs ../tests/browserExcel.test.mjs ../tests/excel-contract.test.mjs ../tests/routeSequence.test.mjs ../tests/rememberedEmail.test.mjs ../tests/workspace.test.mjs ../tests/operations.test.mjs ../tests/issues.test.mjs ../tests/barcode-workflow.test.mjs ../tests/detectedFields.test.mjs"
   },
   "dependencies": {
     "@phosphor-icons/react": "2.1.10",
