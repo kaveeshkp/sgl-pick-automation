@@ -1,3 +1,4 @@
+import {trackReflection, useNavigationMotion} from './navigationMotion';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import {NativeAuth, type AdminSection} from './NativeAuth';
@@ -31,6 +32,7 @@ import {DetectedOrder} from './DetectedOrder';
 import type {DetectedFields} from './detectedFields';
 import {autofillPlan,clearAutofill,type AutoValues} from './autofillPlan';
 import './desk.css';
+import './navigation-effects.css';
 import {FileChecks} from './FileChecks';
 import {IssuesPanel} from './IssuesPanel';
 import {collectIssues} from './issueGuidance';
@@ -197,6 +199,7 @@ function PickWorkspace({
 }) {
   const [flow, setFlow] = useState('sales_order');
   const [operationsOpen,setOperationsOpen]=useState(false);
+  const motion = useNavigationMotion(administration?.active ? 'admin' : operationsOpen ? 'board' : flow);
   const [navigationOpen,setNavigationOpen]=useState(false);
   const navigationToggle=useRef<HTMLButtonElement>(null);
   useEffect(()=>{
@@ -766,6 +769,7 @@ function PickWorkspace({
       : (result.ready === result.request_rows && result.request_rows > 0))
     : false;
 
+  const completedSteps = [!!result, canExport, false, !!finalDownload, false];
   const stepNames = ['Add files', 'Check items', 'HighJump file', 'Add allocation', 'Final pick'];
   const navigationTitle=administration?.active?'User management':operationsOpen?'Operations board':flowTitles[flow];
 
@@ -774,7 +778,7 @@ function PickWorkspace({
       <div className="global-brand"><button ref={navigationToggle} type="button" className="navigation-toggle" aria-label={navigationOpen?'Close navigation':'Open navigation'} aria-expanded={navigationOpen} aria-controls="workspace-navigation" onClick={()=>setNavigationOpen(open=>!open)}>{navigationOpen?<X size={20}/>:<List size={20}/>}</button><img className="efl-header-logo" src="/efl-logo.png" alt="EFL"/>EFL Operations <span>SGL · {navigationTitle}</span></div>
       <div className="auth-status"><span>{new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Colombo'}).format(new Date())}</span>{accountControls}</div>
     </header>
-    <aside id="workspace-navigation" className={`sidebar ${navigationOpen?'navigation-open':''}`} aria-label="Workspace navigation">
+    <aside ref={motion.sidebar} onPointerMove={trackReflection} id="workspace-navigation" className={`sidebar ${navigationOpen?'navigation-open':''}`} aria-label="Workspace navigation">
     <div className="brand"><img className="efl-sidebar-logo" src="/efl-logo.png" alt="EFL"/><small>SGL · OPERATIONS WORKSPACE</small></div>
     <p className="nav-caption">OPERATIONS</p><nav aria-label="Operations"><button type="button" disabled={busy} aria-current={!administration?.active&&operationsOpen?'page':undefined} className={!administration?.active&&operationsOpen?'active':''} onClick={()=>openOperations()}><Database size={22} aria-hidden="true"/><span>Operations board</span></button></nav>
     <p className="nav-caption">PICK PREPARATION</p>
@@ -788,7 +792,8 @@ function PickWorkspace({
       <Database size={25} weight="duotone" aria-hidden="true"/><strong>Browser processing</strong>
       <p>Files stay in your browser.</p>
     </div>
-  </aside><main>
+    <i className="nav-marker" hidden aria-hidden="true"/>
+  </aside><main ref={motion.content}>
     {administration?.active && administration.content}
     {operationsOpen&&!administration?.active&&<OperationsBoard owner={userLabel||'local'} revision={workspace.revision+legacyRevision} busy={busy} currentFlow={flow as PickFlow} continueJob={continueOperation} newJob={next=>startNewJob(next)}/>}
     <div hidden={!!administration?.active||operationsOpen}>
@@ -802,7 +807,9 @@ function PickWorkspace({
     <details ref={workspaceMenuRef} className="desk-workspace-menu"><summary>Saved work & files <small>{workspace.status}</small></summary>    <WorkspaceControls owner={userLabel||'local'} flow={flow as PickFlow} busy={busy} revision={workspace.revision+legacyRevision} currentId={draftId} saveStatus={workspace.status} settings={{stockCategory,monthEndTemplate,pickLabel,route:effectiveRoute||route,...(requestColumns?{columns:requestColumns}:{})}} resume={resumeWorkspaceJob} newJob={()=>startNewJob(flow)} applyTemplate={applyWorkspaceTemplate}/><JobHistory owner={userLabel || 'local'} revision={historyRevision} busy={busy} resume={openHistoryJob}/></details>
     <div className="job-strip"><span className="job-title">Order job <b>{effectiveJobId || 'New'}</b></span><span className="route-tag">{effectiveRoute || (sourceMetadata.route.values.length>1&&!sourceMetadata.route.needsInput?'Routes from request':'Route not assigned')}</span><span className="load-date-label">Load date <b>{loadDate ? new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(loadDate+'T00:00:00Z')) : 'Not set'}</b></span>{busy && <span className="status-pill">Processing…</span>}</div>
     <nav className="workflow" aria-label="Order preparation steps">
-      {stepNames.slice(0, hasFinalPick ? 5 : 3).map((name, index) => <button type="button" key={name} disabled={busy || ((index === 1 || index === 2) && !result) || (index === 4 && !finalDownload)} className={step === index ? 'current' : ((index === 0 && result) || (index === 1 && canExport) || (index === 3 && finalDownload)) ? 'completed' : ''} aria-current={step === index ? 'step' : undefined} onClick={() => setStep(index)}><span>{String(index + 1).padStart(2, '0')}</span><div className="step-copy"><b>{name}</b><small>{['Request & inventory','Resolve stock choices','Export for upload','Released load report',isSalesOrder ? 'QR codes & stickers' : 'Summary & QR codes'][index]}</small></div></button>)}
+      {stepNames.slice(0, hasFinalPick ? 5 : 3).map((name, index) => <button type="button" key={name} disabled={busy || ((index === 1 || index === 2) && !result) || (index === 4 && !finalDownload)} className={step === index ? 'current' : completedSteps[index] ? 'completed' : ''} aria-current={step === index ? 'step' : undefined} onClick={() => setStep(index)}><span>{completedSteps[index] && step !== index
+        ? <svg className="step-check" viewBox="0 0 20 20" width="18" height="18" role="img" aria-label="Completed"><path d="M3 10l5 5 9-10" pathLength="1" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round"/></svg>
+        : String(index + 1).padStart(2, '0')}</span><div className="step-copy"><b>{name}</b><small>{['Request & inventory','Resolve stock choices','Export for upload','Released load report',isSalesOrder ? 'QR codes & stickers' : 'Summary & QR codes'][index]}</small></div></button>)}
     </nav>
 
     {feedback && <WorkflowNotice title="Saved output" tone="success">{feedback}</WorkflowNotice>}
