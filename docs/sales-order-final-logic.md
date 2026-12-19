@@ -1,5 +1,11 @@
 # Sales order workflow: final business logic
 
+## Raw workbook dimension handling
+
+Formatting alone can make an Excel worksheet declare the entire grid as used. For an oversized declared range, the reader inspects stored cells and uses the bounds of actual values/errors in memory. It preserves source row numbers, leading-zero identifiers, zero quantities, boolean values and error cells, without rewriting the upload or changing its cached declared range. Existing row/column limits remain enforced against actual data, with an additional five-million-cell scan/rectangular-expansion cap. Truly oversized data is rejected rather than silently truncated.
+
+The supplied original Sales request now imports its 107 rows and expands to 116 evaluated lines. Regression checks cover inflated dimensions, actual out-of-limit cells, sparse error cells and formatting-only sheets. Company comparisons remain test-only: unresolved rows need explicit exclusion reasons, and historical Job ID/date discrepancies are not automatically corrected.
+
 ## Open issue retained by user — 2026-12-04
 
 The exact filters in the video ribbon's SGL Location / ONLINE Location macros remain unverified: those two macro implementations were not found in the supplied code. The user accepts operator selection of SGL Location (Normal) / ONLINE Location for now, but explicitly requests keeping this as an unresolved issue. Do not claim exact equivalence to those macros. The supplied AddFormulasToPICK code matches Item Number + Color + Size + Plant and uses the first XLOOKUP match; this does not establish the missing macros' category filters.

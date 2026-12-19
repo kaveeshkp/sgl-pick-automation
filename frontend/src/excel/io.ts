@@ -156,12 +156,38 @@ export function rows(input: Input, name: string): any[][] {
   const sheet = book(input).Sheets[name];
   if (!sheet) fail(`Missing worksheet '${name}'`);
   if (!sheet["!ref"]) return [];
-  const range = XLSX.utils.decode_range(sheet["!ref"]);
-  if (range.e.r > 250000 || range.e.c > 2000)
-    fail(
-      "Worksheet dimensions exceed the supported limit. Remove unused formatted rows or columns.",
-    );
   const dense = (sheet as any)["!data"];
+  const range = XLSX.utils.decode_range(sheet["!ref"]);
+  const maxCells = 5_000_000;
+  const oversized = (end: { r: number; c: number }) =>
+    end.r > 250000 || end.c > 2000 || (end.r + 1) * (end.c + 1) > maxCells;
+  const reject = () => fail("Worksheet dimensions exceed the supported limit. Remove unused formatted rows or columns.");
+  if (oversized(range.e)) {
+    // Excel can declare the entire grid used because of formatting alone.
+    // Inspect stored cells, never walk that declared grid or alter the workbook.
+    let lastRow = -1, lastCol = -1, scanned = 0;
+    const include = (r: number, c: number, cell: any) => {
+      if (++scanned > maxCells) reject();
+      if (!cell || (cell.t !== "e" && (cell.v === null || cell.v === undefined || cell.v === ""))) return;
+      lastRow = Math.max(lastRow, r); lastCol = Math.max(lastCol, c);
+      if (oversized({ r: lastRow, c: lastCol })) reject();
+    };
+    if (dense) {
+      for (const r of Object.keys(dense)) {
+        if (!/^\d+$/.test(r)) continue;
+        for (const c of Object.keys(dense[r] || {}))
+          if (/^\d+$/.test(c)) include(Number(r), Number(c), dense[r][c]);
+      }
+    } else {
+      for (const address of Object.keys(sheet))
+        if (/^[A-Z]+[1-9]\d*$/.test(address)) {
+          const { r, c } = XLSX.utils.decode_cell(address);
+          include(r, c, sheet[address]);
+        }
+    }
+    if (lastRow < 0) return [];
+    range.e = { r: lastRow, c: lastCol };
+  }
   const result = [];
   for (let r = 0; r <= range.e.r; r++) {
     const values = [];
