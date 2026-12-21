@@ -14,6 +14,7 @@ type Props = {
   inventorySavedAt: string;
   stockCategory: string;
   loadDate: string;
+  suggestManualLoad: boolean;
   customLoad: boolean;
   customLoadId: string;
   destination: string;
@@ -172,10 +173,12 @@ export function SourceFiles(p: Props) {
               <span className="control-caption">Stock source</span>
               <div className="stock-choice-options">
                 {[
+                  ["auto", "Auto by Req Location", "Blank or missing → Normal (SGL) · Filled → Online"],
                   ["normal", "SGL Location", "Normal stock"],
                   ["online", "ONLINE Location", "Online orders"],
                 ].map(([value, title, description]) => (
                   <label
+                    style={value === "auto" ? {gridColumn:"1 / -1"} : undefined}
                     key={value}
                     className={`stock-choice ${p.stockCategory === value ? "is-selected" : ""}`}
                   >
@@ -227,13 +230,14 @@ export function SourceFiles(p: Props) {
           </details>
           <details
             className="special-order-settings"
-            open={p.customLoad || undefined}
+            open={p.customLoad || p.suggestManualLoad || undefined}
           >
             <summary>
               <CaretRight size={15} weight="fill" aria-hidden="true" />
               Special customer order / custom Load ID
             </summary>
             <div className="special-order-content">
+              {p.suggestManualLoad && <p>Load ID and destination are missing. Tick below to enter them before export. You can check stock first.</p>}
               <label className="checkbox-label">
                 <input
                   type="checkbox"

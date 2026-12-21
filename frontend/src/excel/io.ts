@@ -348,10 +348,31 @@ export async function columnMapping(input: Input, mapping: Data) {
   if (new Set(mapped).size !== mapped.length)
     fail("Two columns map to the same field; keep only one mapping");
   if (
-    !["item code", "req qty", "req location"].every((k) => mapped.includes(k))
+    !["item code", "req qty"].every((k) => mapped.includes(k))
   )
     fail(
-      "Map Item Code, Quantity and Outlet / Picked Location before continuing",
+      "Map Item Code and Quantity before continuing",
     );
   return { preview, aliases };
+}
+
+export function detectedStock(values: Data) {
+  return text(values["req location"]) ? "online" : "normal";
+}
+
+export function salesRows(input: Input, aliases = ALIASES, sheet?: string, header?: number) {
+  const records = table(input, ["item code", "req qty"], aliases, sheet, false, 200, header);
+  const first = records[0];
+  if (first) {
+    const headers = rows(input, first.sheet).slice(0, first.row - 1);
+    const combined = headers.some(row => row.some(h => text(h).toLowerCase() === "qty or serial number"));
+    if (combined) {
+      for (const record of records) {
+        const qty = text(record.values["req qty"]);
+        if (qty && !/^[1-9]\d*$/.test(qty))
+          fail("Row " + record.row + ": enter a positive whole quantity. Use Barcode Pick for serial numbers.");
+      }
+    }
+  }
+  return records;
 }

@@ -1,4 +1,6 @@
 import {
+  salesRows,
+  detectedStock,
   ATTRIBUTES,
   ATTRIBUTE_LABELS,
   ALIASES,
@@ -186,8 +188,8 @@ export async function validateSales(
     mode = settings.component_mode || "legacy",
     components = settings.components || [],
     load = settings.load_details || {};
-  if (!["normal", "online", "other"].includes(category))
-    fail("Select Normal, Online or Other stock category");
+  if (!["auto", "normal", "online", "other"].includes(category))
+    fail("Select Auto, Normal, Online or Other stock category");
   if (!["manual", "highest_stock"].includes(policy))
     fail("Invalid stock selection policy");
   if (!load || Array.isArray(load) || typeof load !== "object")
@@ -247,15 +249,7 @@ export async function validateSales(
     header = mapped.preview.header_row;
     aliases = mapped.aliases;
   }
-  const requests = table(
-      request,
-      ["req location", "item code", "req qty"],
-      aliases,
-      sheet,
-      false,
-      200,
-      header,
-    ),
+  const requests = salesRows(request, aliases, sheet, header),
     inventory = table(
       inventoryInput,
       ["display item number", "actual qty", "unavailable qty", "status"],
@@ -270,7 +264,7 @@ export async function validateSales(
     ),
   ].sort();
   const sequences = new Map<string, string>();
-  if (book(request).Sheets.Sheet2)
+  if (requests[0]?.sheet !== "Sheet2" && book(request).Sheets.Sheet2)
     for (const r of rows(request, "Sheet2").slice(1))
       if (text(r[0]) && text(r[1])) sequences.set(text(r[0]), text(r[1]));
   const automaticSequences = settings.route_sequence === "outlet_order"
@@ -404,7 +398,7 @@ export async function validateSales(
     } catch {
       issues.push("Requested quantity is missing or invalid");
     }
-    if (!outlet) issues.push("Requested Location (outlet) is missing");
+    if (!outlet) issues.push("Destination missing. For a single load, enter the confirmed destination and Load ID under Add files → Special customer order.");
     if (!load_id)
       issues.push(
         settings.route_sequence === "outlet_order"
@@ -424,7 +418,7 @@ export async function validateSales(
       for (const entry of c)
         balances.set(entry.tuple_key, entry.unallocated_qty);
     }
-    const rowCategory = text(decision.stock_category) || category;
+    const rowCategory = text(decision.stock_category) || (category === "auto" ? detectedStock(v) : category);
     if (!["normal", "online", "other"].includes(rowCategory))
       fail("Invalid row stock category");
     const all = cached

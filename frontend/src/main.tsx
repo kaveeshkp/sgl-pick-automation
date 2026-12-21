@@ -252,7 +252,7 @@ function PickWorkspace({
   const [route, setRoute] = useState('');
   const [templateRoute,setTemplateRoute]=useState('');
   const [jobId, setJobId] = useState('');
-  const [stockCategory, setStockCategory] = useState('normal');
+  const [stockCategory, setStockCategory] = useState('auto');
   const [customLoad, setCustomLoad] = useState(false);
   const [customLoadId, setCustomLoadId] = useState('');
   const [destination, setDestination] = useState('');
@@ -281,7 +281,9 @@ function PickWorkspace({
   const autoValuesRef=useRef(currentAutoValues);autoValuesRef.current=currentAutoValues;
   const fieldSetters={jobId:setJobId,route:setRoute,customLoadId:setCustomLoadId,loadDate:setLoadDate,deliveryDate:setDeliveryDate,arrivalDate:setArrivalDate,week:setWeek};
   function manualField(field:keyof AutoValues,value:string){editedFields.current.add(field);fieldSetters[field](value);}
-  function acceptDetected(file:File,fields:DetectedFields){
+  const [manualLoadRequest,setManualLoadRequest]=useState<File>();
+  function acceptDetected(file:File,fields:DetectedFields,suggestManualLoad:boolean){
+    setManualLoadRequest(suggestManualLoad ? file : undefined);
     if(file!==latestRequest.current)return;
     setDetectedOrder(fields);
     const plan=autofillPlan(autoValuesRef.current,autoFields.current,editedFields.current,fields,flow);
@@ -825,7 +827,7 @@ function PickWorkspace({
           <option value="sales_order">Sales Order Pick</option>
         </select></label>}
         <SourceFiles salesOrder={isSalesOrder} request={request} inventory={inventory} master={itemMaster} inventorySavedAt={inventorySavedAt}
-          stockCategory={stockCategory} loadDate={loadDate} customLoad={customLoad} customLoadId={customLoadId} destination={destination} outletSequence={outletSequence}
+          suggestManualLoad={!!request && manualLoadRequest===request} stockCategory={stockCategory} loadDate={loadDate} customLoad={customLoad} customLoadId={customLoadId} destination={destination} outletSequence={outletSequence}
           onRequest={file=>{setRequest(file);resetFilesAndResolutions();}} onInventory={chooseInventory}
           onMaster={file=>{setItemMaster(file);resetFilesAndResolutions();}}
           onStock={value=>{setStockCategory(value);resetFilesAndResolutions();}} onDate={value=>{manualField('loadDate',value);resetFilesAndResolutions();}}
@@ -910,7 +912,7 @@ function PickWorkspace({
       {isSalesOrder && step===1 && <OrderReview externalFilter aiAvailable={health.ai?.stock_suggestions_available} askAI={askAIStock} rows={filteredReviewRows} busy={busy} category={stockCategory} select={applySelectTuple} restore={clearRowDecision} exclude={async (key,reason)=>{await runValidation({...decisions,[key]:{action:'exclude',reason,stock_category:decisions[key]?.stock_category}},result.file_hashes);}} changeCategory={(key,category)=>runValidation({...decisions,[key]:{action:'',stock_category:category}},result.file_hashes)}/>}
       {step===1&&<div className="desk-review-footer"><p>{canExport?'Included rows are ready for the HighJump workbook.':excludedRows.length===allRows.length?'Restore an included row before exporting.':`${result.unresolved??(result.request_rows-result.ready)} items need attention before export.`}</p><button type="button" disabled={!canExport||busy} onClick={()=>setStep(2)}>Continue to HighJump file</button></div>}
       <form className="outbound-form" hidden={step !== 2} onSubmit={exportWorkbook}>
-        <div className="export-check-summary" aria-label="Export quantities"><p><small>Requested rows</small><b>{result.request_rows}</b></p><p><small>Included rows</small><b>{result.request_rows-excludedRows.length}</b></p><p><small>Excluded rows</small><b>{excludedRows.length}</b></p><p><small>Loads</small><b>{loadCount}</b></p><p><small>Pick type</small><b>{flowTitles[flow]}</b></p><p><small>Template</small><b>{isMonthEnd?(monthEndTemplate==='company_5'?'5-letter CUST_PART':'4-letter Pallet'):isSalesOrder?stockCategory:'Barcode serial pick'}</b></p></div>
+        <div className="export-check-summary" aria-label="Export quantities"><p><small>Requested rows</small><b>{result.request_rows}</b></p><p><small>Included rows</small><b>{result.request_rows-excludedRows.length}</b></p><p><small>Excluded rows</small><b>{excludedRows.length}</b></p><p><small>Loads</small><b>{loadCount}</b></p><p><small>Pick type</small><b>{flowTitles[flow]}</b></p><p><small>Template</small><b>{isMonthEnd?(monthEndTemplate==='company_5'?'5-letter CUST_PART':'4-letter Pallet'):isSalesOrder?(stockCategory==='auto'?'Auto by location':stockCategory):'Barcode serial pick'}</b></p></div>
         <div className="eyebrow">STEP 03</div>
         <h2>{isSalesOrder ? 'Ready for HighJump' : 'Outbound Excel'}</h2>
         <p>{isSalesOrder

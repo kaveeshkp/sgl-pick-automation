@@ -79,3 +79,33 @@ test('automatic Load IDs survive validation, AC expansion and export without rep
   assert.ok(selected);
   await assert.rejects(dispatch({...input,options:{...input.options,resolutions:{file_hashes:result.file_hashes,settings:{...input.options.resolutions.settings,route_sequence:'manual'},decisions:{[selected.row_key]:{action:'select',tuple_key:selected.selected_tuple_key}}}}}),/changed|review/i);
 });
+test('Sales auto stock follows source location per row, independent of custom destination and overrides',async()=>{
+  const workbook=(data)=>{
+    const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(data),'Sheet2');
+    return {name:'test.xlsx',bytes:XLSX.write(wb,{type:'array',bookType:'xlsx'})};
+  };
+  const attrs=['Color','Size','Style','Supplier','Plant','Client SO','Client SO Line','Po Cust Dec','Customer Ref Number','Item Id','Invoice Number 1'];
+  const inventory=workbook([
+    ['Display Item Number','Actual Qty','Unavailable Qty','Status',...attrs],
+    ...['NA','ONLINE'].map(client=>['A',5,0,'Available','1','M','NA','NA','GOD',client,'NA','NA','NA','NA','NA']),
+  ]);
+  const settings={stock_category:'auto',stock_selection:'highest_stock'};
+  const run=(request,extra={},resolution={})=>dispatch({path:'/api/validate/sales_order',files:{request,inventory},
+    options:{resolutions:{settings:{...settings,...extra},...resolution}}});
+  const header=['Sales Order No','Item Code','Qty or Serial Number'];
+  const missing=workbook([header,['SO1','A',1]]);
+  const first=(await run(missing)).rows[0];
+  assert.equal(first.stock_category,'normal');
+  assert.equal(first.sales_order_no,'SO1');
+  assert.equal(first.load_id,'');
+  assert.equal(first.ready,false);
+  await assert.rejects(run(workbook([header,['SO1','A','SN19']])),/Barcode Pick/);
+  const mixed=workbook([[...header,'Req Location'],['SO1','A',1,'  '],['SO2','A',2,'AB']]);
+  const config={load_details:{load_id:'LOAD',outlet:'DEST',outlet_sequence:'1'}};
+  const review=await run(mixed,config);
+  assert.deepEqual(review.rows.map(r=>[r.stock_category,r.selected_attributes[5],r.ready]),[['normal','NA',true],['online','ONLINE',true]]);
+  const changed=await run(mixed,config,{file_hashes:review.file_hashes,decisions:{[review.rows[1].row_key]:{stock_category:'normal'}}});
+  assert.equal(changed.rows[1].stock_before_line,4);
+  assert.deepEqual((await run(mixed,{...config,stock_category:'online'})).rows.map(r=>r.stock_category),['online','online']);
+});
