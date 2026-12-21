@@ -36,7 +36,8 @@ export async function passwordService(request,env){
 }
 export async function gateway(request,env){
   const path=new URL(request.url).pathname;
-  const allowed=(path==='/api/health'&&request.method==='GET')||
+  const sharedOperations=path==='/api/cloud/operations'&&['GET','POST'].includes(request.method);
+  const allowed=sharedOperations||(path==='/api/health'&&request.method==='GET')||
     (/^\/api\/auth\/(me|users)$/.test(path)&&request.method==='GET')||
     (/^\/api\/auth\/(register|login|logout|password|users\/[a-zA-Z0-9-]+)$/.test(path)&&request.method==='POST')||
     (/^\/api\/cloud\/jobs(?:\/[a-zA-Z0-9-]+)?$/.test(path)&&['GET','POST'].includes(request.method));
@@ -50,7 +51,7 @@ export async function gateway(request,env){
   // Cloudflare sees Vercel as its peer; keep the gateway-wide IP limit rather than trusting browser-supplied IP headers.
   try{
     let body;if(request.method==='POST')body=JSON.stringify(await json(request,65536));
-    const upstream=await fetch(new URL(path,worker),{method:request.method,headers,body,redirect:'error',signal:AbortSignal.timeout(25000)});
+    const upstream=await fetch(new URL(path+(path==='/api/cloud/operations'?new URL(request.url).search:''),worker),{method:request.method,headers,body,redirect:'error',signal:AbortSignal.timeout(25000)});
     const result=new Headers({'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
     for(const cookie of upstream.headers.getSetCookie())result.append('Set-Cookie',cookie);
     return new Response(await upstream.arrayBuffer(),{status:upstream.status,headers:result});

@@ -59,6 +59,16 @@ try{
   assert.equal((await call({cookie:user.cookie},'/api/auth/me')).status,200,'Remembered cookie restores a session without credentials');
   assert.equal((await call(user,'/api/auth/me')).data.user.email,email);
   assert.equal((await call(user,'/api/auth/users')).status,403);
+  const operations='/api/cloud/operations',jobId='TEST-'+Date.now();
+  assert.equal((await call({},operations)).status,401);
+  for (const flow of ['sales_order','barcode','month_end']) {
+    const summary={id:flow.replace('_','-'),jobId,flow,route:'Test route',status:'final',updatedAt:new Date().toISOString()};
+    assert.equal((await call(user,operations,summary,{'X-CSRF-Token':'wrong'})).status,403);
+    assert.equal((await call(user,operations,summary)).status,200);
+    const found=await call(admin,operations+'?job='+jobId.slice(5)+'&flow='+flow);
+    assert.deepEqual(found.data.jobs.map(job=>[job.job_id,job.flow,job.status]),[[jobId,flow,'final']]);
+  }
+  assert.equal((await call(admin,operations+'?job='+jobId)).data.jobs.length,3);
   assert.equal((await call(user,'/api/auth/logout',{}, {'X-CSRF-Token':'wrong'})).status,403);
   assert.equal((await call(user,'/api/auth/password',{current_password:'a',new_password:'b'})).status,200);
   assert.equal((await call(user,'/api/auth/me')).status,401);

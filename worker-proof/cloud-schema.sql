@@ -16,3 +16,15 @@ CREATE TABLE IF NOT EXISTS sgl_access_audit (
  id TEXT PRIMARY KEY, actor_id TEXT NOT NULL, target_id TEXT NOT NULL,
  action TEXT NOT NULL, created_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS sgl_operation_summaries (
+  owner_id TEXT NOT NULL,
+  draft_id TEXT NOT NULL,
+  job_id TEXT NOT NULL,
+  flow TEXT NOT NULL,
+  route TEXT NOT NULL,
+  status TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (owner_id, draft_id)
+);
+CREATE INDEX IF NOT EXISTS sgl_operation_lookup ON sgl_operation_summaries(flow, job_id);

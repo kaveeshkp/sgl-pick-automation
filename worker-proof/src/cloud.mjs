@@ -160,6 +160,32 @@ async function handler(request,env){
     await db.batch([db.prepare('UPDATE sgl_accounts SET password_hash=? WHERE id=?').bind(hashed,user.id),db.prepare('DELETE FROM sgl_sessions WHERE user_id=?').bind(user.id)]);
     return response({ok:true},200,{'Set-Cookie':sessionCookie(request,'',0)});
   }
+  if(path==='/api/cloud/operations'&&method==='GET'){
+    await current(db,request,env);
+    const params=new URL(request.url).searchParams;
+    const query=(params.get('job')||'').trim().slice(0,100),flow=params.get('flow')||'';
+    const result=await db.prepare(
+      'SELECT job_id,flow,route,status,updated_at FROM sgl_operation_summaries WHERE (? = \'\' OR flow = ?) AND instr(lower(job_id),lower(?)) > 0 ORDER BY updated_at DESC LIMIT 101'
+    ).bind(flow,flow,query).all();
+    return response({jobs:result.results.slice(0,100),more:result.results.length>100});
+  }
+  if(path==='/api/cloud/operations'&&method==='POST'){
+    const user=await current(db,request,env),body=await json(request,8192);
+    const {id,jobId,flow,route,status,updatedAt}=body;
+    if(typeof id!=='string'||!/^[-a-zA-Z0-9]{1,100}$/.test(id)||
+       typeof jobId!=='string'||!jobId.trim()||jobId.length>100||
+       typeof route!=='string'||route.length>200||
+       !['sales_order','barcode','month_end'].includes(flow)||
+       !['draft','needs_review','ready_export','waiting_allocation','check_allocation','allocation_issues','allocation_ready','final'].includes(status)||
+       typeof updatedAt!=='string'||!Number.isFinite(Date.parse(updatedAt)))fail(422,'Invalid job summary.');
+    await db.prepare(`INSERT INTO sgl_operation_summaries(owner_id,draft_id,job_id,flow,route,status,updated_at)
+      VALUES (?,?,?,?,?,?,?)
+      ON CONFLICT(owner_id,draft_id) DO UPDATE SET job_id=excluded.job_id,flow=excluded.flow,
+      route=excluded.route,status=excluded.status,updated_at=excluded.updated_at
+      WHERE excluded.updated_at >= sgl_operation_summaries.updated_at`
+    ).bind(user.id,id,jobId.trim(),flow,route,status,new Date(updatedAt).toISOString()).run();
+    return response({ok:true});
+  }
   if(path==='/api/cloud/jobs'&&method==='GET'){
     const user=await current(db,request,env);
     const result=await db.prepare('SELECT id,job_number,route,status,created_at,updated_at FROM sgl_jobs WHERE owner_id=? ORDER BY updated_at DESC LIMIT 100').bind(user.id).all();return response({jobs:result.results});

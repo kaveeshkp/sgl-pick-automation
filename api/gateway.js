@@ -9,6 +9,11 @@ export default async function handler(req,res){
     res.writeHead(404,{'Content-Type':'application/json','Cache-Control':'no-store'});
     res.end(JSON.stringify({detail:'Not found.'}));return;
   }
-  req.url=`/api/${path}`;
+  const filters=new URLSearchParams();
+  if(path==='cloud/operations')for(const key of ['job','flow']){
+    const value=req.query?.[key] ?? url.searchParams.get(key);
+    if(typeof value==='string')filters.set(key,value);
+  }
+  req.url='/api/'+path+(filters.size?'?'+filters:'');
   return serve(req,res,gateway,process.env);
 }

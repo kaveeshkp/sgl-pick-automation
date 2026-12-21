@@ -1,6 +1,7 @@
 import {trackReflection, useNavigationMotion} from './navigationMotion';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
+import {SharedOperations,syncOperationSummaries} from './SharedOperations';
 import {NativeAuth, type AdminSection} from './NativeAuth';
 import {isoWeekFromDate,formatOrderDate} from './dateUtils';
 import {requestMetadata} from './requestMetadata';
@@ -314,6 +315,12 @@ function PickWorkspace({
   const workspaceFiles=useMemo(()=>({request,inventory,master:itemMaster,outbound:outboundFile,allocation:allocationFile,final:finalWorkbook}),[request,inventory,itemMaster,outboundFile,allocationFile,finalWorkbook]);
   const workspaceDraft=useMemo(()=>({id:draftId,flow:flow as PickFlow,jobId:effectiveJobId,route:effectiveRoute,step,state:workspaceState,revision:0}),[draftId,flow,effectiveJobId,effectiveRoute,step,workspaceState]);
   const workspace=useWorkspaceDraft(userLabel||'local',workspaceDraft,workspaceFiles,!busy&&!restoring,!!(request||inventory||outboundFile||jobId.trim()||route.trim()||loadDate||deliveryDate||arrivalDate||week||customLoadId||destination));
+  const csrf=sessionHeaders?.['X-CSRF-Token'];
+  const sharedOperationsUrl=apiUrl('/api/cloud/operations');
+  useEffect(()=>{
+    if (!csrf || !userLabel || !workspace.revision) return;
+    void syncOperationSummaries(userLabel,sharedOperationsUrl,{'X-CSRF-Token':csrf}).catch(()=>{});
+  },[csrf,userLabel,sharedOperationsUrl,workspace.revision]);
   useEffect(()=>{let active=true;const owner=userLabel||'local';
     void (async()=>{
       if((await listWorkspaceDrafts(owner)).length)return;
@@ -797,6 +804,7 @@ function PickWorkspace({
     <i className="nav-marker" hidden aria-hidden="true"/>
   </aside><main ref={motion.content}>
     {administration?.active && administration.content}
+    {operationsOpen&&!administration?.active&&csrf&&<SharedOperations owner={userLabel||"local"} url={sharedOperationsUrl} headers={{"X-CSRF-Token":csrf}} revision={workspace.revision}/>}
     {operationsOpen&&!administration?.active&&<OperationsBoard owner={userLabel||'local'} revision={workspace.revision+legacyRevision} busy={busy} currentFlow={flow as PickFlow} continueJob={continueOperation} newJob={next=>startNewJob(next)}/>}
     <div hidden={!!administration?.active||operationsOpen}>
     <section className="intro desk-intro">
