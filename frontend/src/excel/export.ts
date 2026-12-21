@@ -1,3 +1,4 @@
+import {formatSerialSheet} from "./serialLayout.ts";
 import {formatSalesSheet} from "./salesLayout.ts";
 import ExcelJS from "exceljs";
 import schemas from "./schemas.json" with { type: "json" };
@@ -90,6 +91,7 @@ function build(flow: string, masters: Map<string, Data>, details: Data[], exclud
     sheet.addRow(headers);
     for (const row of data) sheet.addRow(headers.map((h) => row[h] ?? null));
     if (flow === "sales_order") formatSalesSheet(sheet);
+    else if (flow === "barcode" || flow === "month_end") formatSerialSheet(sheet, flow);
     else style(sheet);
   }
   const scope = options.request_scope;

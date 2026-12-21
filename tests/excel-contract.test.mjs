@@ -90,7 +90,10 @@ test("barcode allocation produces QR Summary without route stickers or outlet se
   });
   const workbook = await inspect(result);
   assert.equal(workbook.some(s => s.name === "Sticker"), false);
-  assert.deepEqual(workbook.find(s => s.name === "Summary"), sample.workbook.find(s => s.name === "Summary"));
+  const expectedSummary = structuredClone(sample.workbook.find(s => s.name === "Summary"));
+  expectedSummary.values[0][4] = "Pick ID QR";
+  assert.deepEqual(workbook.find(s => s.name === "Summary"), expectedSummary);
+  assert.deepEqual(workbook.slice(0,5).map(s => s.name), ["OutBound MASTER","OutBound Detail","Sheet1","Outlets","Summary"]);
   assert.ok(workbook.find(s => s.name === "Summary").images.length > 0);
   assert.ok(workbook.some(s => s.name === "Allocation Data"));
 });

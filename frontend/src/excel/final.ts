@@ -1,3 +1,4 @@
+import {formatSerialSheet} from "./serialLayout.ts";
 import {formatSalesSheet,salesQR} from "./salesLayout.ts";
 import { ExcelJS, style, bytes } from "./export.ts";
 import { sheetRecords, table, text, whole, fail } from "./io.ts";
@@ -141,15 +142,19 @@ export async function finalPick(
     ),
   );
   // Rebuild only the current job. Never carry over old pivots, pictures or print areas.
-  const excluded = includeStickers ? wb.getWorksheet("Excluded Rows") : undefined;
-  if (includeStickers) {
+  const excluded = wb.getWorksheet("Excluded Rows");
+  const scope = wb.getWorksheet("Request Scope");
+  if (includeStickers || serialPick) {
     const sourceBook = wb;
     wb = new ExcelJS.Workbook();
     for (const name of ["OutBound MASTER", "OutBound Detail"]) {
       const target = wb.addWorksheet(name);
       sourceBook.getWorksheet(name)!.eachRow(row => target.addRow(row.values));
-      formatSalesSheet(target);
+      if (serialPick) formatSerialSheet(target, options.pick_flow);
+      else formatSalesSheet(target);
     }
+  }
+  function addOutlets() {
     const outlets = wb.addWorksheet("Outlets");
     outlets.addRow(["Route", "Requested Location"]);
     const pairs = new Set<string>();
@@ -159,8 +164,10 @@ export async function finalPick(
       if (!pairs.has(key)) outlets.addRow(pair);
       pairs.add(key);
     }
-    formatSalesSheet(outlets);
+    if (serialPick) formatSerialSheet(outlets, options.pick_flow);
+    else formatSalesSheet(outlets);
   }
+  if (includeStickers) addOutlets();
   const grouped = wb.addWorksheet("Sheet1");
   grouped.addRow([
     "DISPLAY_ORDER_NMBER",
@@ -169,6 +176,7 @@ export async function finalPick(
     "GEN_ATTRIBUTE_VALUE2",
     "Sum of QTY",
   ]);
+  if (serialPick) addOutlets();
   const sticker = includeStickers ? wb.addWorksheet("Sticker") : undefined;
   const summary = wb.addWorksheet("Summary");
   summary.addRow([
@@ -176,7 +184,7 @@ export async function finalPick(
     "DISPLAY_ITEM_NUMBER",
     "Item QR",
     "GEN_ATTRIBUTE_VALUE2",
-    includeStickers ? "Pick ID QR" : "Pick ID QR (Load ID)",
+    "Pick ID QR",
     "Load ID",
     "Load ID QR",
     "Order QTY",
@@ -222,8 +230,8 @@ export async function finalPick(
         extension: "png",
       });
       summary.addImage(id, includeStickers ? salesQR(column,row.number) : {
-        tl: { col: column - 1, row: row.number - 1 },
-        ext: { width: 82, height: 82 },
+        ...salesQR(column,row.number),
+        tl: {...salesQR(column,row.number).tl, nativeColOff: column === 3 ? 1227138 : column === 5 ? 1017588 : 727075},
       });
     }
     counts.set(load, (counts.get(load) || 0) + actual);
@@ -231,7 +239,7 @@ export async function finalPick(
     allocatedTotal += actual;
   }
   const last = summary.rowCount;
-  if (includeStickers) grouped.addRow(["Grand Total", null, null, null, {formula: `SUM(E2:E${last})`, result: orderedTotal}]);
+  grouped.addRow(["Grand Total", null, null, null, {formula: `SUM(E2:E${last})`, result: orderedTotal}]);
   summary.addRow([
     "Grand Total",
     null,
@@ -308,6 +316,10 @@ export async function finalPick(
     if (review.rowCount===1) review.addRow(["Source checks","","","","No old arrival date or Color 0 found."]);
   }
   for (const s of [grouped, summary, ...(sticker ? [sticker] : []), clean, ...(review ? [review] : [])]) {
+    if (serialPick && (s === grouped || s === summary)) {
+      formatSerialSheet(s, options.pick_flow);
+      continue;
+    }
     if (includeStickers && s !== clean) {
       formatSalesSheet(s);
       continue;
@@ -331,11 +343,13 @@ export async function finalPick(
         pattern: "solid",
         fgColor: { argb: "FFFCE4EC" },
       };
-  if (includeStickers) {
+  if (includeStickers || serialPick) {
+    if (review) review.state = "hidden";
     clean.state = "hidden";
-    if (excluded) {
-      const audit = wb.addWorksheet("Excluded Rows", {state:"hidden"});
-      excluded.eachRow(row => audit.addRow(row.values));
+    for (const source of [excluded, scope]) {
+      if (!source) continue;
+      const audit = wb.addWorksheet(source.name, {state:"hidden"});
+      source.eachRow(row => audit.addRow(row.values));
       style(audit);
     }
   } else summary.lastRow!.eachCell((c) => (c.font = { bold: true }));
