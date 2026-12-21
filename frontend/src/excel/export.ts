@@ -1,3 +1,4 @@
+import {formatSalesSheet} from "./salesLayout.ts";
 import ExcelJS from "exceljs";
 import schemas from "./schemas.json" with { type: "json" };
 import { ATTRIBUTE_LABELS, table, text, decimal, fail } from "./io.ts";
@@ -88,7 +89,8 @@ function build(flow: string, masters: Map<string, Data>, details: Data[], exclud
       headers = flow === "month_end" && options.month_end_workflow === "true" && name === "OutBound Detail" ? schema[name].map(h => h === "Pallet" ? monthEndTemplate(options).pallet : h) : schema[name];
     sheet.addRow(headers);
     for (const row of data) sheet.addRow(headers.map((h) => row[h] ?? null));
-    style(sheet);
+    if (flow === "sales_order") formatSalesSheet(sheet);
+    else style(sheet);
   }
   const scope = options.request_scope;
   if (scope?.section_row) {

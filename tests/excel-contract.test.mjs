@@ -64,7 +64,17 @@ for (const [index, item] of contract.cases.entries())
       return;
     }
     const result = await dispatch(input);
-    if (item.workbook) assert.deepEqual(await inspect(result), item.workbook);
+    if (item.workbook && item.path === "/api/final-pick/sales_order") {
+      const actual = await inspect(result);
+      const expected = structuredClone(item.workbook);
+      const [master, detail, grouped, summary, sticker, audit] = expected;
+      const [headers, ...rows] = master.values;
+      const pairs = rows.map(row => ["SHIP_TO_ADDR3","SHIP_TO_CITY"].map(key => row[headers.indexOf(key)] || null));
+      const outlets = {name:"Outlets",values:[["Route","Requested Location"],...pairs],images:[]};
+      grouped.values.push(["Grand Total",null,null,null,{formula:`SUM(E2:E${grouped.values.length})`}]);
+      summary.values[0][4] = "Pick ID QR";
+      assert.deepEqual(actual,[master,detail,outlets,grouped,sticker,summary,audit]);
+    } else if (item.workbook) assert.deepEqual(await inspect(result), item.workbook);
     else assert.deepEqual(result, item.expected);
   });
 
@@ -179,4 +189,31 @@ test("Month End company template handles aliases and requires explicit section a
     assert.ok(badReview.issues.some(i=>i.level==='blocking'&&i.code==='pallet'));
     await assert.rejects(dispatch({path:'/api/final-pick/month_end',files:{outbound,allocation:bad},options:{report_complete:'true'}}),/HU ID|not a requested pallet|exceeds requested quantity/);
   }
+});
+
+test("Sales template keeps the six visible tabs, highlights and QR geometry", async () => {
+  const {default: ExcelJS} = await import("../frontend/node_modules/exceljs/excel.js");
+  const sample = contract.cases.find(c => c.path === "/api/final-pick/sales_order" &&
+    c.workbook?.[0].values[0].length === 101);
+  const data = await dispatch({
+    path: sample.path, options: sample.options,
+    files: Object.fromEntries(Object.entries(sample.files).map(([role, file]) =>
+      [role, {name: file.name, bytes: files.get(file.id)}])),
+  });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(data);
+  assert.deepEqual(wb.worksheets.filter(s=>s.state==="visible").map(s=>s.name),
+    ["OutBound MASTER","OutBound Detail","Outlets","Sheet1","Sticker","Summary"]);
+  const [master,detail,,,sticker,summary] = wb.worksheets;
+  for (const [address,color] of Object.entries({A1:"8FAADC",I1:"DBDBDB",AK1:"92D050",
+    H2:"FFD966",I2:"FFD966",L2:"FFD966",N2:"FFD966"}))
+    assert.equal(master.getCell(address).fill.fgColor.argb,"FF"+color);
+  assert.equal(detail.getCell("P1").fill.fgColor.argb,"FF92D050");
+  for(let i=2;i<=detail.rowCount;i++)
+    assert.equal(detail.getCell(i,16).fill.fgColor.argb,"FFFFFF00");
+  assert.equal(sticker.getCell("C2").numFmt,"@");
+  assert.equal(summary.getCell("A2").font.size,16);
+  assert.equal(summary.getRow(2).height,66);
+  assert.equal(summary.pageSetup.orientation,"portrait");
+  assert.equal(summary.getImages()[0].range.tl.nativeColOff,1260475);
 });

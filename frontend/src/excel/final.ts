@@ -1,3 +1,4 @@
+import {formatSalesSheet,salesQR} from "./salesLayout.ts";
 import { ExcelJS, style, bytes } from "./export.ts";
 import { sheetRecords, table, text, whole, fail } from "./io.ts";
 import type { Data, Input } from "./io.ts";
@@ -16,7 +17,7 @@ export async function finalPick(
   const pallets = serialPick ? monthEndPallets(outbound) : null;
   if (options.report_complete !== "true")
     fail("Confirm the allocation report is complete for this job");
-  const wb = new ExcelJS.Workbook();
+  let wb = new ExcelJS.Workbook();
   await wb.xlsx.load(drawingCompatibility(outbound) as any);
   if (
     !wb.getWorksheet("OutBound MASTER") ||
@@ -139,6 +140,27 @@ export async function finalPick(
       }),
     ),
   );
+  // Rebuild only the current job. Never carry over old pivots, pictures or print areas.
+  const excluded = includeStickers ? wb.getWorksheet("Excluded Rows") : undefined;
+  if (includeStickers) {
+    const sourceBook = wb;
+    wb = new ExcelJS.Workbook();
+    for (const name of ["OutBound MASTER", "OutBound Detail"]) {
+      const target = wb.addWorksheet(name);
+      sourceBook.getWorksheet(name)!.eachRow(row => target.addRow(row.values));
+      formatSalesSheet(target);
+    }
+    const outlets = wb.addWorksheet("Outlets");
+    outlets.addRow(["Route", "Requested Location"]);
+    const pairs = new Set<string>();
+    for (const master of masters.values()) {
+      const pair = [text(master.SHIP_TO_ADDR3), text(master.SHIP_TO_CITY)];
+      const key = JSON.stringify(pair);
+      if (!pairs.has(key)) outlets.addRow(pair);
+      pairs.add(key);
+    }
+    formatSalesSheet(outlets);
+  }
   const grouped = wb.addWorksheet("Sheet1");
   grouped.addRow([
     "DISPLAY_ORDER_NMBER",
@@ -147,13 +169,14 @@ export async function finalPick(
     "GEN_ATTRIBUTE_VALUE2",
     "Sum of QTY",
   ]);
+  const sticker = includeStickers ? wb.addWorksheet("Sticker") : undefined;
   const summary = wb.addWorksheet("Summary");
   summary.addRow([
     "DISPLAY_ORDER_NMBER",
     "DISPLAY_ITEM_NUMBER",
     "Item QR",
     "GEN_ATTRIBUTE_VALUE2",
-    "Pick ID QR (Load ID)",
+    includeStickers ? "Pick ID QR" : "Pick ID QR (Load ID)",
     "Load ID",
     "Load ID QR",
     "Order QTY",
@@ -198,7 +221,7 @@ export async function finalPick(
         base64: "data:image/png;base64," + base64(qrPNG(value)),
         extension: "png",
       });
-      summary.addImage(id, {
+      summary.addImage(id, includeStickers ? salesQR(column,row.number) : {
         tl: { col: column - 1, row: row.number - 1 },
         ext: { width: 82, height: 82 },
       });
@@ -208,6 +231,7 @@ export async function finalPick(
     allocatedTotal += actual;
   }
   const last = summary.rowCount;
+  if (includeStickers) grouped.addRow(["Grand Total", null, null, null, {formula: `SUM(E2:E${last})`, result: orderedTotal}]);
   summary.addRow([
     "Grand Total",
     null,
@@ -219,7 +243,7 @@ export async function finalPick(
     { formula: `SUM(H2:H${last})`, result: orderedTotal },
     { formula: `SUM(I2:I${last})`, result: allocatedTotal },
   ]);
-  const sticker = includeStickers ? wb.addWorksheet("Sticker") : undefined;
+
   sticker?.addRow([
     "Load ID",
     "Order#",
@@ -284,6 +308,10 @@ export async function finalPick(
     if (review.rowCount===1) review.addRow(["Source checks","","","","No old arrival date or Color 0 found."]);
   }
   for (const s of [grouped, summary, ...(sticker ? [sticker] : []), clean, ...(review ? [review] : [])]) {
+    if (includeStickers && s !== clean) {
+      formatSalesSheet(s);
+      continue;
+    }
     style(s);
     for (let c = 1; c <= s.columnCount; c++)
       s.getColumn(c).width = c === 10 ? 55 : 24;
@@ -303,7 +331,14 @@ export async function finalPick(
         pattern: "solid",
         fgColor: { argb: "FFFCE4EC" },
       };
-  summary.lastRow!.eachCell((c) => (c.font = { bold: true }));
+  if (includeStickers) {
+    clean.state = "hidden";
+    if (excluded) {
+      const audit = wb.addWorksheet("Excluded Rows", {state:"hidden"});
+      excluded.eachRow(row => audit.addRow(row.values));
+      style(audit);
+    }
+  } else summary.lastRow!.eachCell((c) => (c.font = { bold: true }));
   wb.calcProperties.fullCalcOnLoad = true;
   return validDrawingAnchors(await bytes(wb));
 }

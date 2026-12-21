@@ -99,3 +99,9 @@ Save final workbook containing outbound snapshot, grouped data, Summary with QR 
 ## Evidence and limits
 
 Sources: SGL macro code.txt InsertVariantsUsingRequamentData; step 3 ITEM_MASTER and IM; step 5 OutBound MASTER, OutBound Detail, Sheet1, Summary and Sticker; step 6 allocation report. QR images and all 14 sticker load groups were inspected. The missing Normal/Online ribbon macro filters remain unverified but are not a blocker for the agreed operator selection workflow. The original completed sample governs QR and sticker compatibility over the conflicting newer mapping and video observations.
+
+## Sales workbook layout
+
+The Sales export applies the company header colours and quantity highlights to the two HighJump sheets. The final workbook shows OutBound MASTER, OutBound Detail, Outlets, Sheet1, Sticker and Summary in that order. Allocation Data and any Excluded Rows remain available through Excel’s Unhide command.
+
+The application builds Outlets from distinct route and destination pairs for the current job. Sheet1 contains grouped rows and a calculated grand total without a pivot cache. The Summary column labelled Pick ID QR retains its existing Load ID payload. Totals have no QR codes. Each sticker represents one allocated unit. The Detail print area extends through all data rows, and long location lists wrap.
