@@ -317,6 +317,45 @@ function PickWorkspace({
   const workspaceDraft=useMemo(()=>({id:draftId,flow:flow as PickFlow,jobId:effectiveJobId,route:effectiveRoute,step,state:workspaceState,revision:0}),[draftId,flow,effectiveJobId,effectiveRoute,step,workspaceState]);
   const workspace=useWorkspaceDraft(userLabel||'local',workspaceDraft,workspaceFiles,!busy&&!restoring,!!(request||inventory||outboundFile||jobId.trim()||route.trim()||loadDate||deliveryDate||arrivalDate||week||customLoadId||destination));
   const csrf=sessionHeaders?.['X-CSRF-Token'];
+  const mappingStorageKey=`sgl-column-mappings:${userLabel || 'local'}${isSalesOrder?'':':'+flow}`;
+  const mappingUrl=apiUrl('/api/cloud/request-mappings');
+  const [mappingLookup,setMappingLookup]=useState<{file:File;flow:string;message?:string;conflict?:boolean}>();
+  const mappingPending=!!request && request!==restoredRequestRef.current &&
+    (mappingLookup?.file!==request || mappingLookup.flow!==flow);
+  useEffect(()=>{
+    if(!request || request===restoredRequestRef.current)return;
+    const file=request,controller=new AbortController();
+    async function findMapping(){
+      let mappings:{flow:string;signature:string;columns:Record<string,string>}[]=[];
+      let message:string|undefined;
+      try{
+        const local=JSON.parse(localStorage.getItem(mappingStorageKey)||'{}');
+        mappings=Object.entries(local).map(([signature,columns])=>({flow,signature,columns:columns as Record<string,string>}));
+      }catch{/* Browser mapping storage is optional. */}
+      if(csrf){
+        try{
+          const response=await fetch(mappingUrl,{credentials:'include',signal:controller.signal});
+          if(!response.ok)throw Error('Shared mappings unavailable');
+          const shared=await response.json();
+          mappings.push(...shared.mappings.filter((entry:{flow:string})=>entry.flow===flow));
+        }catch{message='Shared mappings are unavailable. Local mappings can still be used.';}
+      }
+      if(controller.signal.aborted)return;
+      try{
+        const data=new FormData();
+        data.append('request',file);data.append('profiles',JSON.stringify(mappings));data.append('pick_flow',flow);
+        const response=await excelFetch('/api/request-columns/saved-match',{method:'POST',body:data});
+        const {mapping,conflict}=await response.json();
+        if(controller.signal.aborted)return;
+        if(mapping)setRequestColumns(current=>current||mapping);
+        setMappingLookup({file,flow,conflict,message:conflict?'More than one saved mapping matches. Confirm the columns for this file.':mapping?'Saved request mapping applied automatically.':message});
+      }catch{
+        if(!controller.signal.aborted)setMappingLookup({file,flow,message:'Saved mapping could not be applied. Check the request format.'});
+      }
+    }
+    void findMapping();
+    return ()=>controller.abort();
+  },[request,flow,mappingStorageKey,mappingUrl,csrf]);
   const sharedOperationsUrl=apiUrl('/api/cloud/operations');
   useEffect(()=>{
     if (!csrf || !userLabel || !workspace.revision) return;
@@ -547,6 +586,7 @@ function PickWorkspace({
 
   async function validate(event: React.FormEvent) {
     event.preventDefault();
+    if (mappingPending || (mappingLookup?.file===request && mappingLookup?.conflict && !requestColumns)) return;
     if (await runValidation({})) setStep(1);
   }
 
@@ -864,9 +904,14 @@ function PickWorkspace({
           <label className="checkbox-label"><input type="checkbox" checked={destination==='NO-OUTLET'} onChange={e=>{setDestination(e.target.checked?'NO-OUTLET':'');resetFilesAndResolutions();}}/>Use NO-OUTLET for this special Barcode job instead of the request location</label>
           <label className="checkbox-label"><input type="checkbox" checked={confirmLeadingZeros} onChange={e=>{setConfirmLeadingZeros(e.target.checked);resetFilesAndResolutions();}}/>I confirm leading zeros may be missing from request serials. Match only a unique inventory serial with the same item.</label>
         </div>}
-        {request && <><RequestColumns key={flow} file={request} serial={!isSalesOrder} available={isSalesOrder&&!!health.ai?.available} storageKey={`sgl-column-mappings:${userLabel || 'local'}${isSalesOrder?'':':'+flow}`} preview={previewRequestColumns} suggest={suggestRequestColumns} apply={mapping=>{setRequestColumns(mapping);resetFilesAndResolutions();}}/>
+        {mappingPending&&<p role="status">Checking saved request formats…</p>}
+        {mappingLookup?.file===request && mappingLookup?.message&&<p role="status">{mappingLookup.message}</p>}
+        {request && <><RequestColumns key={flow} file={request} serial={!isSalesOrder} available={isSalesOrder&&!!health.ai?.available} storageKey={mappingStorageKey} share={csrf?async (mapping,headers)=>{
+          const response=await fetch(mappingUrl,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({flow,sheet:mapping.sheet,header_row:mapping.header_row,columns:mapping.columns,headers})});
+          if(!response.ok)throw Error('Mapping saved on this browser. Team sharing failed.');
+        }:undefined} preview={previewRequestColumns} suggest={suggestRequestColumns} apply={mapping=>{setRequestColumns(mapping);resetFilesAndResolutions();}}/>
         {requestColumns && <p className="automatic-note">Custom mapping active: {requestColumns.sheet}, header row {requestColumns.header_row}. <button className="text-button" type="button" onClick={()=>{setRequestColumns(undefined);resetFilesAndResolutions();}}>Use standard format instead</button></p>}</>}
-        <div className="action-bar"><button type="button" className="btn-secondary" onClick={()=>void openOperations()}>Back to board</button><span>{!request || !inventory ? 'Add the customer request and inventory to continue' : isSalesOrder && !itemMaster ? 'Add your Item Master to complete setup' : `${isSalesOrder?3:2} files ready for checking`}</span><button disabled={!request || !inventory || (isSalesOrder && !itemMaster)}>{busy ? 'Checking files…' : 'Check order'}</button></div>
+        <div className="action-bar"><button type="button" className="btn-secondary" onClick={()=>void openOperations()}>Back to board</button><span>{!request || !inventory ? 'Add the customer request and inventory to continue' : isSalesOrder && !itemMaster ? 'Add your Item Master to complete setup' : `${isSalesOrder?3:2} files ready for checking`}</span><button disabled={!request || !inventory || (isSalesOrder && !itemMaster) || mappingPending || (mappingLookup?.file===request && mappingLookup?.conflict && !requestColumns)}>{busy ? 'Checking files…' : 'Check order'}</button></div>
       </fieldset>
     </form>
 

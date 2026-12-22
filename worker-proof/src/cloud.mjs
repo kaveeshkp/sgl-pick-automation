@@ -160,6 +160,32 @@ async function handler(request,env){
     await db.batch([db.prepare('UPDATE sgl_accounts SET password_hash=? WHERE id=?').bind(hashed,user.id),db.prepare('DELETE FROM sgl_sessions WHERE user_id=?').bind(user.id)]);
     return response({ok:true},200,{'Set-Cookie':sessionCookie(request,'',0)});
   }
+  if(path==='/api/cloud/request-mappings'&&method==='GET'){
+    await current(db,request,env);
+    const result=await db.prepare('SELECT flow,signature,columns_json FROM sgl_request_mappings').all();
+    return response({mappings:result.results.map(row=>({flow:row.flow,signature:row.signature,columns:JSON.parse(row.columns_json)}))});
+  }
+  if(path==='/api/cloud/request-mappings'&&method==='POST'){
+    await current(db,request,env);
+    const {flow,sheet,header_row,headers,columns}=await json(request,32768);
+    const serial=['barcode','month_end'].includes(flow);
+    const short=(value,limit)=>typeof value==='string'&&value.trim()&&value.length<=limit;
+    if((flow!=='sales_order'&&!serial)||!short(sheet,31)||!Number.isInteger(header_row)||header_row<1||header_row>20||
+       !Array.isArray(headers)||!headers.length||headers.length>80||!headers.every(h=>short(h,150))||
+       new Set(headers.map(h=>h.toLowerCase())).size!==headers.length||
+       !columns||typeof columns!=='object'||Array.isArray(columns))fail(422,'Invalid request header mapping.');
+    const entries=Object.entries(columns).sort(([a],[b])=>a.localeCompare(b));
+    const required=['item code','req qty',...(serial?['serial']:[])];
+    const allowed=[...required,'req location','approved no','route sq','job id','route','sales order no','customer name','comments'];
+    const targets=entries.map(([,target])=>target);
+    if(entries.some(([source,target])=>!headers.includes(source)||!allowed.includes(target)||
+       (target==='approved no'&&/^(sales order (no|number)|order number)$/i.test(source)))||
+       new Set(targets).size!==targets.length||!required.every(target=>targets.includes(target)))fail(422,'Invalid request column selection.');
+    const signature=JSON.stringify([sheet,header_row,headers]);
+    await db.prepare('INSERT OR IGNORE INTO sgl_request_mappings (flow,signature,columns_json) VALUES (?,?,?)')
+      .bind(flow,signature,JSON.stringify(Object.fromEntries(entries))).run();
+    return response({ok:true});
+  }
   if(path==='/api/cloud/operations'&&method==='GET'){
     await current(db,request,env);
     const params=new URL(request.url).searchParams;

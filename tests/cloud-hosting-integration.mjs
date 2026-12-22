@@ -69,6 +69,17 @@ try{
     assert.deepEqual(found.data.jobs.map(job=>[job.job_id,job.flow,job.status]),[[jobId,flow,'final']]);
   }
   assert.equal((await call(admin,operations+'?job='+jobId)).data.jobs.length,3);
+  const layouts='/api/cloud/request-mappings';
+  assert.equal((await call({},layouts)).status,401);
+  for(const flow of ['sales_order','barcode','month_end']){
+    const payload={flow,sheet:'Requests',header_row:2,headers:['Product','Count','Serial code'],
+      columns:{Product:'item code',Count:'req qty',...(flow==='sales_order'?{}:{'Serial code':'serial'})}};
+    assert.equal((await call(user,layouts,payload,{'X-CSRF-Token':'wrong'})).status,403);
+    assert.equal((await call(user,layouts,payload)).status,200);
+    const shared=(await call(admin,layouts)).data.mappings;
+    assert.ok(shared.some(mapping=>mapping.flow===flow&&mapping.signature===JSON.stringify(['Requests',2,payload.headers])&&mapping.columns.Product==='item code'));
+  }
+  console.log('PASS: saved request mappings are available across approved accounts for all three pick types.');
   assert.equal((await call(user,'/api/auth/logout',{}, {'X-CSRF-Token':'wrong'})).status,403);
   assert.equal((await call(user,'/api/auth/password',{current_password:'a',new_password:'b'})).status,200);
   assert.equal((await call(user,'/api/auth/me')).status,401);

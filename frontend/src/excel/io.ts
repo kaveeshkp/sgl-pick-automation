@@ -342,7 +342,7 @@ export async function columnMapping(input: Input, mapping: Data, serial = false)
     )
       fail("Column mapping contains an unknown source or target");
     if (
-      ["sales order no", "sales order number"].includes(source.toLowerCase()) &&
+      ["sales order no", "sales order number", "order number"].includes(source.toLowerCase()) &&
       target === "approved no"
     )
       fail(
@@ -381,4 +381,26 @@ export function salesRows(input: Input, aliases = ALIASES, sheet?: string, heade
     }
   }
   return records;
+}
+
+export async function matchSavedRequestMapping(input: Input, profiles: unknown, serial: boolean) {
+  if (!Array.isArray(profiles)) fail("Invalid saved request mappings.");
+  const workbook = book(input);
+  const matches = new Map<string, Data>();
+  for (const sheet of workbook.SheetNames) {
+    const data = rows(input, sheet).slice(0, 20);
+    for (const [index, row] of data.entries()) {
+      const headers = row.slice(0, 80).map(text).filter(Boolean);
+      const signature = JSON.stringify([sheet, index + 1, headers]);
+      for (const profile of profiles) {
+        if (profile.signature !== signature) continue;
+        const columns = Object.fromEntries(Object.entries(profile.columns).sort(([a], [b]) => a.localeCompare(b)));
+        matches.set(JSON.stringify([signature, columns]), {sheet, header_row:index+1, columns});
+      }
+    }
+  }
+  if (matches.size !== 1) return {conflict:matches.size > 1};
+  const mapping = {...matches.values().next().value, file_hash:await sha(input)};
+  await columnMapping(input, mapping, serial);
+  return {mapping, conflict:false};
 }

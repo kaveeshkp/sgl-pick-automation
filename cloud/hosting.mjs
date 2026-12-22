@@ -36,7 +36,7 @@ export async function passwordService(request,env){
 }
 export async function gateway(request,env){
   const path=new URL(request.url).pathname;
-  const sharedOperations=path==='/api/cloud/operations'&&['GET','POST'].includes(request.method);
+  const sharedOperations=['/api/cloud/operations','/api/cloud/request-mappings'].includes(path)&&['GET','POST'].includes(request.method);
   const allowed=sharedOperations||(path==='/api/health'&&request.method==='GET')||
     (/^\/api\/auth\/(me|users)$/.test(path)&&request.method==='GET')||
     (/^\/api\/auth\/(register|login|logout|password|users\/[a-zA-Z0-9-]+)$/.test(path)&&request.method==='POST')||

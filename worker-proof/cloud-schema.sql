@@ -28,3 +28,10 @@ CREATE TABLE IF NOT EXISTS sgl_operation_summaries (
   PRIMARY KEY (owner_id, draft_id)
 );
 CREATE INDEX IF NOT EXISTS sgl_operation_lookup ON sgl_operation_summaries(flow, job_id);
+
+CREATE TABLE IF NOT EXISTS sgl_request_mappings (
+  flow TEXT NOT NULL,
+  signature TEXT NOT NULL,
+  columns_json TEXT NOT NULL,
+  PRIMARY KEY (flow, signature, columns_json)
+);

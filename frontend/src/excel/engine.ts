@@ -7,7 +7,7 @@ import {fileCheck} from './fileCheck.ts';
 import {ExcelJS,bytes,style} from './export.ts';
 import {book,sheetRecords,text} from './io.ts';
 import {qrPNG,base64} from './qr.ts';
-import { columnMapping, previewColumns, fail, isISODate } from "./io.ts";
+import { matchSavedRequestMapping, columnMapping, previewColumns, fail, isISODate } from "./io.ts";
 import type { Data, Input } from "./io.ts";
 export type EnginePayload = {
   path: string;
@@ -33,6 +33,8 @@ export async function dispatch(payload: EnginePayload): Promise<any> {
     const masters=sheetRecords(input,'OutBound MASTER'),values=(key:string)=>[...new Set(masters.map(row=>text(row[key])).filter(Boolean))].join(', ');
     return {rows,sheets:book(input).SheetNames,ordered:sum('Order QTY'),allocated:sum('Allocated QTY'),codes,truncated:all.length>200,metadata:{job:values('SHIP_TO_ZIP'),route:values('SHIP_TO_ADDR3'),arrival:values('ARRIVE_DATE')}};
   }
+  if(path==='/api/request-columns/saved-match')
+    return matchSavedRequestMapping(file("request")!, JSON.parse(options.profiles || '[]'), options.pick_flow !== 'sales_order');
   if(path==='/api/file-check')return fileCheck(file(options.role)!,options.role,options.pick_flow,options);
   if(path==='/api/issues-report'){
     const issues=JSON.parse(options.issues||'[]');
