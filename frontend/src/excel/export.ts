@@ -252,7 +252,16 @@ export async function reviewReport(
 ) {
   const result = await validateSales(request, inventory, itemMaster, options),
     wb = new ExcelJS.Workbook(),
-    sheet = wb.addWorksheet("Review Decisions");
+    sheet = wb.addWorksheet(options.review_kind === "missing_inventory" ? "SALES ORDER" : "Review Decisions");
+  if (options.review_kind === "missing_inventory") {
+    sheet.addRow(["Job Id","Approved No","Item Code","Req Qty","COMMENTS"]);
+    for (const row of result.rows) {
+      if (row.base_status === "not_found") sheet.addRow([row.job_id || options.job_id || "",row.load_id,row.item,row.qty_int,"not record"]);
+    }
+    style(sheet);
+    [18,26,28,14,22].forEach((width,i)=>{sheet.getColumn(i+1).width=width;});
+    return bytes(wb);
+  }
   sheet.addRow([
     "Row Key",
     "Source Workbook",

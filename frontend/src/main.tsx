@@ -453,7 +453,7 @@ function PickWorkspace({
 
   function buildResolutionObject(nextDecisions: Record<string, ResolutionDecision>, currentHashes?: Result['file_hashes'], sequenceEdits=routeSequences) {
     const hashes = currentHashes || result?.file_hashes;
-    return {file_hashes: hashes, decisions: nextDecisions, settings: {stock_category: stockCategory, stock_selection: 'highest_stock', route_sequence: 'outlet_order', ...(!customLoad && Object.keys(sequenceEdits).length ? {route_sequence_overrides:sequenceEdits} : {}), component_mode: 'macro',
+    return {file_hashes: hashes, decisions: nextDecisions, settings: {exclude_missing_inventory:true, stock_category: stockCategory, stock_selection: 'highest_stock', route_sequence: 'outlet_order', ...(!customLoad && Object.keys(sequenceEdits).length ? {route_sequence_overrides:sequenceEdits} : {}), component_mode: 'macro',
       ...(requestColumns ? {request_columns:requestColumns} : {}),
       ...(customLoad ? {load_details:{load_id:customLoadId.trim(),outlet:destination.trim(),outlet_sequence:outletSequence}} : {})}};
   }
@@ -650,7 +650,7 @@ function PickWorkspace({
     data.append('serial_exclusions',JSON.stringify(Object.fromEntries(Object.entries(rowDecisions).filter(([,v])=>v.action==='exclude').map(([k,v])=>[k,v.reason]))));
   }
 
-  async function downloadReviewReport() {
+  async function downloadReviewReport(missingOnly=false) {
     if (!request || !inventory || !isSalesOrder) return;
     setBusy(true); setError('');
     setProcessingMessage('Preparing the item review report.');
@@ -663,6 +663,7 @@ function PickWorkspace({
         if (loadDate) data.append('load_date', loadDate);
         const resolutionObj = buildResolutionObject(decisions, result?.file_hashes);
         if (resolutionObj) data.append('resolutions', JSON.stringify(resolutionObj));
+        if (missingOnly) {data.append('review_kind','missing_inventory');data.append('job_id',effectiveJobId);}
         const response = await excelFetch('/api/review-report/sales_order', {
           method: 'POST',
           headers: await buildAuthHeaders(),
@@ -673,7 +674,7 @@ function PickWorkspace({
           throw new Error(typeof body.detail === 'string' ? body.detail : 'Could not build review report.');
         }
         const url = URL.createObjectURL(await response.blob());
-        triggerBrowserDownload(url, 'SGL_sales_order_review_report.xlsx', true);
+        triggerBrowserDownload(url, missingOnly?'SGL_not_record.xlsx':'SGL_sales_order_review_report.xlsx', true);
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Review report download failed.');
@@ -906,6 +907,7 @@ function PickWorkspace({
       {step === 1 && <div className="section-heading"><div><h2>{excludedRows.length===result.request_rows&&result.request_rows>0?'No included items remain':result.unresolved ? `${result.unresolved} items need your attention` : 'Your order is ready'}</h2><p>{excludedRows.length===result.request_rows&&result.request_rows>0?'Restore at least one row and resolve its issues before exporting.':result.unresolved ? isSalesOrder ? 'Choose stock for the highlighted items, or leave an exclusion reason.' : 'Resolve serial and item issues, or enter an explicit exclusion reason.' : isSalesOrder ? 'Stock selections are ready. Change a selection below or continue to create the HighJump file.' : 'Serial checks passed. Continue to create the HighJump file.'}</p></div></div>}
 
       {step===1&&<div className="desk-review-tools"><label>Search serial, item or pallet<input aria-label="Search review items" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Find item, serial or load…"/></label><details className="desk-issues-drawer"><summary>Issues report · {collectIssues(result.rows).length} entries</summary><IssuesPanel issues={collectIssues(result.rows)} download={downloadIssuesReport} busy={busy}/></details><button type="button" className="btn-secondary" disabled={busy||!collectIssues(result.rows).length} onClick={downloadIssuesReport}>Download Issues Excel</button></div>}
+      {step===1 && isSalesOrder && result.rows.some(row=>row.base_status==="not_found") && <button type="button" className="btn-secondary" disabled={busy} onClick={()=>downloadReviewReport(true)}>Download not record Excel</button>}
       <nav className="review-filters" aria-label="Filter review items">{([['all','All items'],['attention','Needs attention'],['missing','Missing'],['duplicates','Duplicates'],['attributes','Attributes'],['excluded','Excluded'],['ready','Ready']] as [ReviewFilter,string][]).map(([filter,label])=><button type="button" key={filter} aria-pressed={reviewFilter===filter} onClick={()=>{setReviewFilter(filter);setIssuesOnly(false);}}>{label} ({result.rows.filter(row=>matchesReviewFilter(row,filter)).length})</button>)}</nav>
       <div className="totals">
         <p><b>{result.request_rows}</b> {isSalesOrder ? 'order lines' : 'Request rows'}</p>
@@ -948,7 +950,7 @@ function PickWorkspace({
           <button type="submit" disabled={!canExport || !detailsConfirmed}>{busy ? 'Processing…' : 'Download HighJump Excel'}</button>
           {hasFinalPick && outboundFile && <button type="button" className="btn-secondary" onClick={() => setStep(3)}>Load released? Add allocation</button>}
           {isSalesOrder && (
-            <button type="button" className="btn-secondary" disabled={busy} onClick={downloadReviewReport}>
+            <button type="button" className="btn-secondary" disabled={busy} onClick={()=>downloadReviewReport()}>
               Download review report
             </button>
           )}

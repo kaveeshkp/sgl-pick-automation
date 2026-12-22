@@ -472,7 +472,11 @@ export async function validateSales(
       selected: Data | null = null,
       resolution: Data | null = null,
       auto_selected = false;
-    if (action === "exclude") {
+    if (base_status === "not_found" && settings.exclude_missing_inventory === true) {
+      status = "excluded";
+      resolution = {action:"exclude", reason:"not record", original_status:base_status};
+      actionable_reason = "No inventory records. Included in the not record report.";
+    } else if (action === "exclude") {
       if (!reason) fail(`Exclusion reason is required to exclude row ${key}`);
       status = "excluded";
       resolution = { action: "exclude", reason, original_status: base_status };
