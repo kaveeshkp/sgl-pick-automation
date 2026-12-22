@@ -7,7 +7,7 @@ import {fileCheck} from './fileCheck.ts';
 import {ExcelJS,bytes,style} from './export.ts';
 import {book,sheetRecords,text} from './io.ts';
 import {qrPNG,base64} from './qr.ts';
-import { previewColumns, fail, isISODate } from "./io.ts";
+import { columnMapping, previewColumns, fail, isISODate } from "./io.ts";
 import type { Data, Input } from "./io.ts";
 export type EnginePayload = {
   path: string;
@@ -44,6 +44,10 @@ export async function dispatch(payload: EnginePayload): Promise<any> {
     sheet.columns.forEach((column,index)=>{column.width=index>=6?65:24;});
     sheet.eachRow(row=>{row.alignment={vertical:'top',wrapText:true};});
     return bytes(wb);
+  }
+  if (options.column_mapping && ["barcode", "month_end"].includes(flow) &&
+      (path.startsWith("/api/validate/") || path.startsWith("/api/export/"))) {
+    options.confirmed_serial_mapping = await columnMapping(file("request")!, JSON.parse(options.column_mapping), true);
   }
   options.request_filename = files.request?.name || "request.xlsx";
   options.inventory_filename = files.inventory?.name || "inventory.xlsx";

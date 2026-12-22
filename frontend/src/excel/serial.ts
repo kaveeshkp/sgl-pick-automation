@@ -7,7 +7,14 @@ export function monthEndTemplate(options: Data) {
 }
 export function serialRequestScope(request: Input, flow: string, options: Data = {}) {
   const monthEnd = flow === "month_end" && options.month_end_workflow === "true";
-  const records = table(request, ["serial", "item code"], {serial1: "serial", ...(flow === "barcode" || monthEnd ? {qty: "req qty", "item qty": "req qty"} : {}), ...(flow==='barcode'?{item:'item code','pick location':'req location','requested location':'req location','load id':'approved no',serials:'serial','route seq':'route sq'}:{}), ...(monthEnd ? {serials: "serial", location: "req location", "de location": "req location", "route seq": "route sq"} : {})});
+  const mapping = options.confirmed_serial_mapping;
+  const aliases = {serial1: "serial", ...(flow === "barcode" || monthEnd ? {qty: "req qty", "item qty": "req qty"} : {}), ...(flow==='barcode'?{item:'item code','pick location':'req location','requested location':'req location','load id':'approved no',serials:'serial','route seq':'route sq'}:{}), ...(monthEnd ? {serials: "serial", location: "req location", "de location": "req location", "route seq": "route sq"} : {})};
+  const workflowAliases = flow === "barcode"
+    ? {"barcode serial":"serial", "barcode serial number":"serial"}
+    : monthEnd ? {"stock serial":"serial", "stock serial number":"serial", "outlet code":"req location"} : {};
+  const records = table(request, ["serial", "item code"], mapping?.aliases || {
+    ...aliases, ...workflowAliases, "serial number":"serial", "serial no":"serial",
+  }, mapping?.preview.sheet, false, 200, mapping?.preview.header_row);
   const index = monthEnd ? records.findIndex(r => text(r.values["item code"]).toLowerCase() === "item code" && text(r.values["approved no"]).toLowerCase() === "approved no") : -1;
   if (index >= 0 && options.month_end_request_section !== "first")
     fail(`Another request table starts at ${records[index].sheet} row ${records[index].row}. Choose 'Use first request table only' to review the original serial section. The later section is not imported automatically.`);

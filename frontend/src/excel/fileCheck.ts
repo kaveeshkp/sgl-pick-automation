@@ -5,7 +5,10 @@ import {detectFields} from '../detectedFields.ts';
 export async function fileCheck(input:Input,role:string,flow:string,options:Data){
  let records;
  if(role==='request'){
-   if(flow!=='sales_order')records=serialRequestScope(input,flow,{...options,month_end_workflow:'true'}).records;
+   if(flow!=='sales_order'){
+     const confirmed_serial_mapping=options.column_mapping?await columnMapping(input,JSON.parse(options.column_mapping),true):undefined;
+     records=serialRequestScope(input,flow,{...options,month_end_workflow:'true',confirmed_serial_mapping}).records;
+   }
    else {
      const mapped=options.column_mapping?await columnMapping(input,JSON.parse(options.column_mapping)):undefined;
      records=salesRows(input,mapped?.aliases,mapped?.preview.sheet,mapped?.preview.header_row);

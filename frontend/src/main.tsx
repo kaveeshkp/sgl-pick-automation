@@ -519,6 +519,7 @@ function PickWorkspace({
         const data = new FormData();
         data.append('request', request);
         data.append('inventory', inventory);
+        if (!isSalesOrder && requestColumns) data.append('column_mapping',JSON.stringify(requestColumns));
         if (flow === 'barcode') appendBarcodeOptions(data,nextDecisions);
         if (isMonthEnd) {data.append('month_end_template',monthEndTemplate);data.append('month_end_request_section',firstRequestTable?'first':'all');data.append('month_end_workflow','true');data.append('month_end_job_id',jobId.trim());data.append('month_end_route',route.trim());data.append('load_date',loadDate);data.append('confirm_leading_zeros',String(confirmLeadingZeros));data.append('serial_exclusions',JSON.stringify(Object.fromEntries(Object.entries(nextDecisions).filter(([,v])=>v.action==='exclude').map(([k,v])=>[k,v.reason]))));}
         if (isSalesOrder) {
@@ -605,6 +606,7 @@ function PickWorkspace({
         const data = new FormData();
         data.append('request', request);
         data.append('inventory', inventory);
+        if (!isSalesOrder && requestColumns) data.append('column_mapping',JSON.stringify(requestColumns));
         if (flow === 'barcode') appendBarcodeOptions(data,decisions);
         if (isMonthEnd) {data.append('month_end_template',monthEndTemplate);data.append('month_end_request_section',firstRequestTable?'first':'all');data.append('month_end_workflow','true');data.append('month_end_job_id',jobId.trim());data.append('month_end_route',route.trim());data.append('load_date',loadDate);data.append('confirm_leading_zeros',String(confirmLeadingZeros));data.append('serial_exclusions',JSON.stringify(Object.fromEntries(Object.entries(decisions).filter(([,v])=>v.action==='exclude').map(([k,v])=>[k,v.reason]))));}
         if (isSalesOrder) {
@@ -862,7 +864,7 @@ function PickWorkspace({
           <label className="checkbox-label"><input type="checkbox" checked={destination==='NO-OUTLET'} onChange={e=>{setDestination(e.target.checked?'NO-OUTLET':'');resetFilesAndResolutions();}}/>Use NO-OUTLET for this special Barcode job instead of the request location</label>
           <label className="checkbox-label"><input type="checkbox" checked={confirmLeadingZeros} onChange={e=>{setConfirmLeadingZeros(e.target.checked);resetFilesAndResolutions();}}/>I confirm leading zeros may be missing from request serials. Match only a unique inventory serial with the same item.</label>
         </div>}
-        {isSalesOrder && request && <><RequestColumns file={request} available={!!health.ai?.available} storageKey={`sgl-column-mappings:${userLabel || 'local'}`} preview={previewRequestColumns} suggest={suggestRequestColumns} apply={mapping=>{setRequestColumns(mapping);resetFilesAndResolutions();}}/>
+        {request && <><RequestColumns key={flow} file={request} serial={!isSalesOrder} available={isSalesOrder&&!!health.ai?.available} storageKey={`sgl-column-mappings:${userLabel || 'local'}${isSalesOrder?'':':'+flow}`} preview={previewRequestColumns} suggest={suggestRequestColumns} apply={mapping=>{setRequestColumns(mapping);resetFilesAndResolutions();}}/>
         {requestColumns && <p className="automatic-note">Custom mapping active: {requestColumns.sheet}, header row {requestColumns.header_row}. <button className="text-button" type="button" onClick={()=>{setRequestColumns(undefined);resetFilesAndResolutions();}}>Use standard format instead</button></p>}</>}
         <div className="action-bar"><button type="button" className="btn-secondary" onClick={()=>void openOperations()}>Back to board</button><span>{!request || !inventory ? 'Add the customer request and inventory to continue' : isSalesOrder && !itemMaster ? 'Add your Item Master to complete setup' : `${isSalesOrder?3:2} files ready for checking`}</span><button disabled={!request || !inventory || (isSalesOrder && !itemMaster)}>{busy ? 'Checking files…' : 'Check order'}</button></div>
       </fieldset>

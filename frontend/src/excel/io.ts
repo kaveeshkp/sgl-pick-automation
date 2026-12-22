@@ -266,7 +266,7 @@ export function table(
   }
   if (candidates.length !== 1)
     fail(
-      `Expected one sheet with columns ${JSON.stringify([...required].sort())}; found ${candidates.length}`,
+      `Expected one sheet with columns ${JSON.stringify([...required].sort())}; found ${candidates.length}. Open Different request format to confirm the worksheet, header row and columns.`,
     );
   return candidates[0];
 }
@@ -302,7 +302,7 @@ export async function previewColumns(input: Input, sheet = "", header = 1) {
     file_hash: await sha(input),
   };
 }
-export async function columnMapping(input: Input, mapping: Data) {
+export async function columnMapping(input: Input, mapping: Data, serial = false) {
   if (!mapping || mapping.file_hash !== (await sha(input)))
     fail(
       "Column mapping belongs to a different request file. Review it again.",
@@ -331,8 +331,9 @@ export async function columnMapping(input: Input, mapping: Data) {
     "comments",
     "sales order no",
     "customer name",
+    ...(serial ? ["serial"] : []),
   ];
-  const aliases = { ...ALIASES },
+  const aliases: Record<string,string> = serial ? {} : { ...ALIASES },
     headers = preview.headers.map((h) => h.toLowerCase());
   for (const [source, target] of Object.entries(columns)) {
     if (
@@ -353,10 +354,10 @@ export async function columnMapping(input: Input, mapping: Data) {
   if (new Set(mapped).size !== mapped.length)
     fail("Two columns map to the same field; keep only one mapping");
   if (
-    !["item code", "req qty"].every((k) => mapped.includes(k))
+    !["item code", "req qty", ...(serial ? ["serial"] : [])].every((k) => mapped.includes(k))
   )
     fail(
-      "Map Item Code and Quantity before continuing",
+      serial ? "Map Item Code, Quantity and Serial Number before continuing" : "Map Item Code and Quantity before continuing",
     );
   return { preview, aliases };
 }

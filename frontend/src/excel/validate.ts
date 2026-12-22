@@ -238,11 +238,7 @@ export async function validateSales(
     group.push({ code, multiplier: multiplier.toNumber() });
     confirmed.set(parent, group);
   }
-  let sheet = ["OB_REQUEST", "ot", "Sheet1"].find(
-      (name) => book(request).Sheets[name],
-    ),
-    aliases = ALIASES,
-    header;
+  let sheet: string | undefined, aliases = ALIASES, header: number | undefined;
   if (settings.request_columns) {
     const mapped = await columnMapping(request, settings.request_columns);
     sheet = mapped.preview.sheet;
