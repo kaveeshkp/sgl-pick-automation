@@ -213,6 +213,7 @@ export function table(
   duplicateNonRequired = false,
   stop = 200,
   headerRow?: number,
+  detectSalesLayout = false,
 ): RecordRow[] {
   const wb = book(input);
   if (sheetName && !wb.SheetNames.includes(sheetName))
@@ -221,9 +222,13 @@ export function table(
   for (const name of sheetName ? [sheetName] : wb.SheetNames) {
     const data = rows(input, name);
     for (let index = 0; index < Math.min(20, data.length); index++) {
-      const headers = data[index].map(
-        (v) => aliases[text(v).toLowerCase()] || text(v).toLowerCase(),
-      );
+      const labels = data[index].map(value => text(value).toLowerCase());
+      const knownSalesLayout = detectSalesLayout &&
+        ["order number", "item", "qty", "pick location", "route"].every(label => labels.includes(label));
+      const columnAliases = knownSalesLayout
+        ? {...aliases, "order number": "sales order no", item: "item code", "pick location": "req location"}
+        : aliases;
+      const headers = labels.map(label => columnAliases[label] || label);
       if (
         !required.every((key) => headers.includes(key)) ||
         (headerRow !== undefined && headerRow !== index + 1)
@@ -361,7 +366,7 @@ export function detectedStock(values: Data) {
 }
 
 export function salesRows(input: Input, aliases = ALIASES, sheet?: string, header?: number) {
-  const records = table(input, ["item code", "req qty"], aliases, sheet, false, 200, header);
+  const records = table(input, ["item code", "req qty"], aliases, sheet, false, 200, header, aliases === ALIASES && header === undefined);
   const first = records[0];
   if (first) {
     const headers = rows(input, first.sheet).slice(0, first.row - 1);
