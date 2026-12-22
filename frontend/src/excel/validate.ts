@@ -418,7 +418,15 @@ export async function validateSales(
       for (const entry of c)
         balances.set(entry.tuple_key, entry.unallocated_qty);
     }
-    const rowCategory = text(decision.stock_category) || (category === "auto" ? detectedStock(v) : category);
+    let rowCategory = text(decision.stock_category) || (category === "auto" ? detectedStock(v) : category);
+    const availableOptions = cached.get(item)!.filter(candidate =>
+      candidate.attributes.every(Boolean) && (balances.get(candidate.tuple_key) ?? 0) > 0);
+    const usedNormalFallback = category === "auto" && !text(decision.stock_category) &&
+      rowCategory === "online" && qty_int > 0 &&
+      !availableOptions.some(candidate => candidate.attributes[5] === "ONLINE") &&
+      availableOptions.some(candidate => candidate.attributes[4] === "GOD" &&
+        candidate.attributes[5] === "NA" && (balances.get(candidate.tuple_key) ?? 0) >= qty_int);
+    if (usedNormalFallback) rowCategory = "normal";
     if (!["normal", "online", "other"].includes(rowCategory))
       fail("Invalid row stock category");
     const all = cached
@@ -542,6 +550,7 @@ export async function validateSales(
     result.push({
       row_key: key,
       stock_category: rowCategory,
+      ...(usedNormalFallback ? {used_normal_fallback:true} : {}),
       source_workbook: options.request_filename || "request.xlsx",
       sheet: req.sheet,
       row: req.row,

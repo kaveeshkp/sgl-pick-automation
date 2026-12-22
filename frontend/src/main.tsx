@@ -102,6 +102,7 @@ export type ResultRow = {
   auto_selected?: boolean;
   selected_attributes?: string[] | null;
   selected_source_rows?: number[];
+  used_normal_fallback?: boolean;
   stock_before_line?: number | null;
   stock_after_line?: number | null;
   stock_shortfall?: number;
