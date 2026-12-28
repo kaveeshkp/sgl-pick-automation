@@ -319,12 +319,17 @@ function PickWorkspace({
   const csrf=sessionHeaders?.['X-CSRF-Token'];
   const mappingStorageKey=`sgl-column-mappings:${userLabel || 'local'}${isSalesOrder?'':':'+flow}`;
   const mappingUrl=apiUrl('/api/cloud/request-mappings');
-  const [mappingLookup,setMappingLookup]=useState<{file:File;flow:string;message?:string;conflict?:boolean}>();
+  const barcodeMappingInventory=flow==='barcode'?inventory:undefined;
+  const inferredMapping=useRef<ColumnMapping|undefined>(undefined);
+  const [mappingLookup,setMappingLookup]=useState<{file:File;flow:string;inventory?:File;message?:string;conflict?:boolean}>();
   const mappingPending=!!request && request!==restoredRequestRef.current &&
-    (mappingLookup?.file!==request || mappingLookup.flow!==flow);
+    (mappingLookup?.file!==request || mappingLookup.flow!==flow || mappingLookup.inventory!==barcodeMappingInventory);
   useEffect(()=>{
     if(!request || request===restoredRequestRef.current)return;
     const file=request,controller=new AbortController();
+    const previousInference=inferredMapping.current;
+    inferredMapping.current=undefined;
+    if(previousInference)setRequestColumns(current=>current===previousInference?undefined:current);
     async function findMapping(){
       let mappings:{flow:string;signature:string;columns:Record<string,string>}[]=[];
       let message:string|undefined;
@@ -345,17 +350,23 @@ function PickWorkspace({
         const data=new FormData();
         data.append('request',file);data.append('profiles',JSON.stringify(mappings));data.append('pick_flow',flow);
         const response=await excelFetch('/api/request-columns/saved-match',{method:'POST',body:data});
-        const {mapping,conflict}=await response.json();
+        let {mapping,conflict,inferred}=await response.json();
+        if(!mapping&&!conflict&&barcodeMappingInventory&&!controller.signal.aborted){
+          data.append('inventory',barcodeMappingInventory);
+          const detected=await excelFetch('/api/request-columns/barcode-detect',{method:'POST',body:data});
+          ({mapping,conflict,inferred}=await detected.json());
+        }
         if(controller.signal.aborted)return;
+        if(inferred)inferredMapping.current=mapping;
         if(mapping)setRequestColumns(current=>current||mapping);
-        setMappingLookup({file,flow,conflict,message:conflict?'More than one saved mapping matches. Confirm the columns for this file.':mapping?'Saved request mapping applied automatically.':message});
+        setMappingLookup({file,flow,inventory:barcodeMappingInventory,conflict,message:conflict?'The request mapping is unclear. Open Different request format to confirm the columns.':inferred?'Barcode columns matched automatically using the inventory report.':mapping?'Saved request mapping applied automatically.':message});
       }catch{
-        if(!controller.signal.aborted)setMappingLookup({file,flow,message:'Saved mapping could not be applied. Check the request format.'});
+        if(!controller.signal.aborted)setMappingLookup({file,flow,inventory:barcodeMappingInventory,message:'Automatic mapping could not be applied. Check the request and inventory formats.'});
       }
     }
     void findMapping();
     return ()=>controller.abort();
-  },[request,flow,mappingStorageKey,mappingUrl,csrf]);
+  },[request,flow,mappingStorageKey,mappingUrl,csrf,barcodeMappingInventory]);
   const sharedOperationsUrl=apiUrl('/api/cloud/operations');
   useEffect(()=>{
     if (!csrf || !userLabel || !workspace.revision) return;

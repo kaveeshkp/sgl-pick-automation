@@ -1,3 +1,4 @@
+import {detectBarcodeMapping} from "./barcodeMapping.ts";
 import { validateSales } from "./validate.ts";
 import { matchSerials } from "./serial.ts";
 import { outbound, reviewReport } from "./export.ts";
@@ -35,6 +36,8 @@ export async function dispatch(payload: EnginePayload): Promise<any> {
   }
   if(path==='/api/request-columns/saved-match')
     return matchSavedRequestMapping(file("request")!, JSON.parse(options.profiles || '[]'), options.pick_flow !== 'sales_order');
+  if(path==='/api/request-columns/barcode-detect')
+    return detectBarcodeMapping(file("request")!,file("inventory")!);
   if(path==='/api/file-check')return fileCheck(file(options.role)!,options.role,options.pick_flow,options);
   if(path==='/api/issues-report'){
     const issues=JSON.parse(options.issues||'[]');
