@@ -79,6 +79,7 @@ export type ResultRow = {
   item: string;
   status: string;
   base_status?: string;
+  missing_inventory?: boolean;
   ready?: boolean;
   actionable_reason?: string;
   issues: string[];
@@ -697,6 +698,7 @@ function PickWorkspace({
   }
 
   function appendBarcodeOptions(data:FormData,rowDecisions:Record<string,ResolutionDecision>){
+    data.append('exclude_missing_inventory','true');
     data.append('barcode_workflow','true');data.append('review_metadata','true');
     data.append('barcode_load_id',customLoadId.trim());data.append('barcode_job_id',jobId.trim());
     data.append('barcode_route',route.trim());data.append('barcode_load_date',loadDate);data.append('barcode_route_sequence',outletSequence);
@@ -705,7 +707,7 @@ function PickWorkspace({
   }
 
   async function downloadReviewReport(missingOnly=false) {
-    if (!request || !inventory || !isSalesOrder) return;
+    if (!request || !inventory || (!isSalesOrder && !(flow==='barcode' && missingOnly))) return;
     setBusy(true); setError('');
     setProcessingMessage('Preparing the item review report.');
     try {
@@ -718,7 +720,11 @@ function PickWorkspace({
         const resolutionObj = buildResolutionObject(decisions, result?.file_hashes);
         if (resolutionObj) data.append('resolutions', JSON.stringify(resolutionObj));
         if (missingOnly) {data.append('review_kind','missing_inventory');data.append('job_id',effectiveJobId);}
-        const response = await excelFetch('/api/review-report/sales_order', {
+        if (flow === 'barcode') {
+          appendBarcodeOptions(data,decisions);
+          if (requestColumns) data.append('column_mapping',JSON.stringify(requestColumns));
+        }
+        const response = await excelFetch(`/api/review-report/${flow}`, {
           method: 'POST',
           headers: await buildAuthHeaders(),
           body: data,
@@ -966,7 +972,7 @@ function PickWorkspace({
       {step === 1 && <div className="section-heading"><div><h2>{excludedRows.length===result.request_rows&&result.request_rows>0?'No included items remain':result.unresolved ? `${result.unresolved} items need your attention` : 'Your order is ready'}</h2><p>{excludedRows.length===result.request_rows&&result.request_rows>0?'Restore at least one row and resolve its issues before exporting.':result.unresolved ? isSalesOrder ? 'Choose stock for the highlighted items, or leave an exclusion reason.' : 'Resolve serial and item issues, or enter an explicit exclusion reason.' : isSalesOrder ? 'Stock selections are ready. Change a selection below or continue to create the HighJump file.' : 'Serial checks passed. Continue to create the HighJump file.'}</p></div></div>}
 
       {step===1&&<div className="desk-review-tools"><label>Search serial, item or pallet<input aria-label="Search review items" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Find item, serial or load…"/></label><details className="desk-issues-drawer"><summary>Issues report · {collectIssues(result.rows).length} entries</summary><IssuesPanel issues={collectIssues(result.rows)} download={downloadIssuesReport} busy={busy}/></details><button type="button" className="btn-secondary" disabled={busy||!collectIssues(result.rows).length} onClick={downloadIssuesReport}>Download Issues Excel</button></div>}
-      {step===1 && isSalesOrder && result.rows.some(row=>row.base_status==="not_found") && <button type="button" className="btn-secondary" disabled={busy} onClick={()=>downloadReviewReport(true)}>Download not record Excel</button>}
+      {step===1 && result.rows.some(row=>isSalesOrder ? row.base_status==="not_found" : flow==="barcode" && row.missing_inventory) && <button type="button" className="btn-secondary" disabled={busy} onClick={()=>downloadReviewReport(true)}>Download not record Excel</button>}
       <nav className="review-filters" aria-label="Filter review items">{([['all','All items'],['attention','Needs attention'],['missing','Missing'],['duplicates','Duplicates'],['attributes','Attributes'],['excluded','Excluded'],['ready','Ready']] as [ReviewFilter,string][]).map(([filter,label])=><button type="button" key={filter} aria-pressed={reviewFilter===filter} onClick={()=>{setReviewFilter(filter);setIssuesOnly(false);}}>{label} ({result.rows.filter(row=>matchesReviewFilter(row,filter)).length})</button>)}</nav>
       <div className="totals">
         <p><b>{result.request_rows}</b> {isSalesOrder ? 'order lines' : 'Request rows'}</p>

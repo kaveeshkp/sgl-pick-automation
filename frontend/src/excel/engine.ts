@@ -51,7 +51,7 @@ export async function dispatch(payload: EnginePayload): Promise<any> {
     return bytes(wb);
   }
   if (options.column_mapping && ["barcode", "month_end"].includes(flow) &&
-      (path.startsWith("/api/validate/") || path.startsWith("/api/export/"))) {
+      (path.startsWith("/api/validate/") || path.startsWith("/api/export/") || path === "/api/review-report/barcode")) {
     options.confirmed_serial_mapping = await columnMapping(file("request")!, JSON.parse(options.column_mapping), true);
   }
   options.request_filename = files.request?.name || "request.xlsx";
@@ -94,6 +94,18 @@ export async function dispatch(payload: EnginePayload): Promise<any> {
       flow,
       options,
     );
+  }
+  if (path === "/api/review-report/barcode") {
+    const result = matchSerials(file("request")!, file("inventory")!, "barcode", options);
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("BC");
+    sheet.addRow(["Job Id","Approved No","Item Code","Req Qty","Serial Number Or PALLET","COMMENTS"]);
+    for (const row of result.rows) {
+      if (row.missing_inventory) sheet.addRow([row.job_id,row.load_id,row.item,row.qty,row.serial,"not record"]);
+    }
+    style(sheet);
+    [18,26,28,14,30,22].forEach((width,index)=>{sheet.getColumn(index+1).width=width;});
+    return bytes(workbook);
   }
   if (path === "/api/review-report/sales_order")
     return reviewReport(

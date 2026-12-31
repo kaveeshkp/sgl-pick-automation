@@ -138,7 +138,10 @@ export function matchSerials(
     }
     if (!text(v["approved no"]) || !text(v["job id"]))
       issues.push("Prepared request needs Approved No and Job Id for export");
-    const reason = exclusions[serialRowKey(r)];
+    const missingInventory = serialWorkflow && flow === "barcode" &&
+      options.exclude_missing_inventory === "true" && status === "not_found" &&
+      suggestions.length === 0 && !!text(v["item code"]) && (counts.get(serial) || 0) === 1;
+    const reason = exclusions[serialRowKey(r)] || (missingInventory ? "not record" : undefined);
     return {
       sheet: r.sheet,
       row: r.row,
@@ -147,6 +150,7 @@ export function matchSerials(
       item: text(v["item code"]),
       ...(flow === "barcode" && options.review_metadata === "true" ? {load_id:text(v["approved no"]),job_id:text(v["job id"]),outlet:text(v["req location"]),route:text(v.route),qty:text(v["req qty"])} : {}),
       status: reason ? "excluded" : status,
+      ...(missingInventory ? {missing_inventory:true} : {}),
       ...(serialWorkflow ? {row_key: serialRowKey(r), load_id: text(v["approved no"]), outlet: text(v["req location"]), route: text(v.route), job_id: text(v["job id"]), qty: text(v["req qty"]), base_status: status, resolution: reason ? {action: "exclude", reason} : null, warnings: status === "matched" && text(matches[0].values.color) === "0" ? ["Inventory Color is 0. Review the source attributes before exporting; the source value will be preserved."] : []} : {}),
       suggestions,
       issues,
