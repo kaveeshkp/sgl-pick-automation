@@ -320,11 +320,12 @@ function PickWorkspace({
   const csrf=sessionHeaders?.['X-CSRF-Token'];
   const mappingStorageKey=`sgl-column-mappings:${userLabel || 'local'}${isSalesOrder?'':':'+flow}`;
   const mappingUrl=apiUrl('/api/cloud/request-mappings');
-  const barcodeMappingInventory=flow==='barcode'?inventory:undefined;
+  const mappingInventory=flow==='barcode'||isSalesOrder?inventory:undefined;
+  const mappingMaster=isSalesOrder?itemMaster:undefined;
   const inferredMapping=useRef<ColumnMapping|undefined>(undefined);
-  const [mappingLookup,setMappingLookup]=useState<{file:File;flow:string;inventory?:File;message?:string;conflict?:boolean}>();
+  const [mappingLookup,setMappingLookup]=useState<{file:File;flow:string;inventory?:File;master?:File;message?:string;conflict?:boolean}>();
   const mappingPending=!!request && request!==restoredRequestRef.current &&
-    (mappingLookup?.file!==request || mappingLookup.flow!==flow || mappingLookup.inventory!==barcodeMappingInventory);
+    (mappingLookup?.file!==request || mappingLookup.flow!==flow || mappingLookup.inventory!==mappingInventory || mappingLookup.master!==mappingMaster);
   useEffect(()=>{
     if(!request || request===restoredRequestRef.current)return;
     const file=request,controller=new AbortController();
@@ -352,22 +353,24 @@ function PickWorkspace({
         data.append('request',file);data.append('profiles',JSON.stringify(mappings));data.append('pick_flow',flow);
         const response=await excelFetch('/api/request-columns/saved-match',{method:'POST',body:data});
         let {mapping,conflict,inferred}=await response.json();
-        if(!mapping&&!conflict&&barcodeMappingInventory&&!controller.signal.aborted){
-          data.append('inventory',barcodeMappingInventory);
-          const detected=await excelFetch('/api/request-columns/barcode-detect',{method:'POST',body:data});
+        if(!mapping&&!conflict&&mappingInventory&&(!isSalesOrder||mappingMaster)&&!controller.signal.aborted){
+          data.append('inventory',mappingInventory);
+          if(mappingMaster)data.append('item_master',mappingMaster);
+          const endpoint=isSalesOrder?'sales-detect':'barcode-detect';
+          const detected=await excelFetch('/api/request-columns/'+endpoint,{method:'POST',body:data});
           ({mapping,conflict,inferred}=await detected.json());
         }
         if(controller.signal.aborted)return;
         if(inferred)inferredMapping.current=mapping;
         if(mapping)setRequestColumns(current=>current||mapping);
-        setMappingLookup({file,flow,inventory:barcodeMappingInventory,conflict,message:conflict?'The request mapping is unclear. Open Different request format to confirm the columns.':inferred?'Barcode columns matched automatically using the inventory report.':mapping?'Saved request mapping applied automatically.':message});
+        setMappingLookup({file,flow,inventory:mappingInventory,master:mappingMaster,conflict,message:conflict?'The request mapping is unclear. Open Different request format to confirm the columns.':inferred?(isSalesOrder?'Sales Order columns matched automatically using the Item Master and inventory report.':'Barcode columns matched automatically using the inventory report.'):mapping?'Saved request mapping applied automatically.':message});
       }catch{
-        if(!controller.signal.aborted)setMappingLookup({file,flow,inventory:barcodeMappingInventory,message:'Automatic mapping could not be applied. Check the request and inventory formats.'});
+        if(!controller.signal.aborted)setMappingLookup({file,flow,inventory:mappingInventory,master:mappingMaster,message:'Automatic mapping could not be applied. Check the request and inventory formats.'});
       }
     }
     void findMapping();
     return ()=>controller.abort();
-  },[request,flow,mappingStorageKey,mappingUrl,csrf,barcodeMappingInventory]);
+  },[request,flow,mappingStorageKey,mappingUrl,csrf,mappingInventory,mappingMaster,isSalesOrder]);
   const sharedOperationsUrl=apiUrl('/api/cloud/operations');
   useEffect(()=>{
     if (!csrf || !userLabel || !workspace.revision) return;
