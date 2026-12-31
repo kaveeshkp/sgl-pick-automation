@@ -320,7 +320,7 @@ function PickWorkspace({
   const csrf=sessionHeaders?.['X-CSRF-Token'];
   const mappingStorageKey=`sgl-column-mappings:${userLabel || 'local'}${isSalesOrder?'':':'+flow}`;
   const mappingUrl=apiUrl('/api/cloud/request-mappings');
-  const mappingInventory=flow==='barcode'||isSalesOrder?inventory:undefined;
+  const mappingInventory=inventory;
   const mappingMaster=isSalesOrder?itemMaster:undefined;
   const inferredMapping=useRef<ColumnMapping|undefined>(undefined);
   const [mappingLookup,setMappingLookup]=useState<{file:File;flow:string;inventory?:File;master?:File;message?:string;conflict?:boolean}>();
@@ -356,14 +356,14 @@ function PickWorkspace({
         if(!mapping&&!conflict&&mappingInventory&&(!isSalesOrder||mappingMaster)&&!controller.signal.aborted){
           data.append('inventory',mappingInventory);
           if(mappingMaster)data.append('item_master',mappingMaster);
-          const endpoint=isSalesOrder?'sales-detect':'barcode-detect';
+          const endpoint=isSalesOrder?'sales-detect':flow==='month_end'?'month-end-detect':'barcode-detect';
           const detected=await excelFetch('/api/request-columns/'+endpoint,{method:'POST',body:data});
           ({mapping,conflict,inferred}=await detected.json());
         }
         if(controller.signal.aborted)return;
         if(inferred)inferredMapping.current=mapping;
         if(mapping)setRequestColumns(current=>current||mapping);
-        setMappingLookup({file,flow,inventory:mappingInventory,master:mappingMaster,conflict,message:conflict?'The request mapping is unclear. Open Different request format to confirm the columns.':inferred?(isSalesOrder?'Sales Order columns matched automatically using the Item Master and inventory report.':'Barcode columns matched automatically using the inventory report.'):mapping?'Saved request mapping applied automatically.':message});
+        setMappingLookup({file,flow,inventory:mappingInventory,master:mappingMaster,conflict,message:conflict?'The request mapping is unclear. Open Different request format to confirm the columns.':inferred?(isSalesOrder?'Sales Order columns matched automatically using the Item Master and inventory report.':flow==='month_end'?'Month End columns matched automatically using the inventory report.':'Barcode columns matched automatically using the inventory report.'):mapping?'Saved request mapping applied automatically.':message});
       }catch{
         if(!controller.signal.aborted)setMappingLookup({file,flow,inventory:mappingInventory,master:mappingMaster,message:'Automatic mapping could not be applied. Check the request and inventory formats.'});
       }

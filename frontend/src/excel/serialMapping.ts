@@ -14,9 +14,15 @@ const labels = {
 };
 const required = ["item code", "serial", "req qty"] as const;
 
-export async function detectBarcodeMapping(request: Input, inventory: Input) {
+export async function detectSerialMapping(request: Input, inventory: Input, flow: "barcode" | "month_end") {
+  const monthEnd = flow === "month_end";
+  const fieldLabels = monthEnd ? {
+    ...labels,
+    serial: /^(serial(s| ?(1|no|number|id))?|unit serial( number)?|stock serial( number)?|supplier hu)$/,
+    "req location": /^(req location|requested location|pick(ed)? location|outlet( code)?|location|de location|delivery location)$/,
+  } : labels;
   try {
-    serialRequestScope(request, "barcode");
+    serialRequestScope(request, flow, monthEnd ? {month_end_workflow:"true",month_end_request_section:"first"} : {});
     return {conflict:false};
   } catch {
     // Try alternate headers against the inventory before asking for confirmation.
@@ -29,7 +35,7 @@ export async function detectBarcodeMapping(request: Input, inventory: Input) {
       const positions = new Map<string,number>();
       let ambiguous = false;
       const possible = new Set<string>();
-      for (const [target, pattern] of Object.entries(labels)) {
+      for (const [target, pattern] of Object.entries(fieldLabels)) {
         const candidates = row.flatMap((value, position) =>
           pattern.test(text(value).toLowerCase().replace(/[_-]+/g," ").replace(/\s+/g," ")) ? [position] : []);
         if (candidates.length) possible.add(target);
