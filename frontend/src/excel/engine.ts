@@ -104,7 +104,9 @@ export async function dispatch(payload: EnginePayload): Promise<any> {
     const sheet = workbook.addWorksheet(flow === "month_end" ? "Month End" : "BC");
     sheet.addRow(["Job Id","Approved No","Item Code","Req Qty","Serial Number Or PALLET","COMMENTS"]);
     for (const row of result.rows) {
-      if (row.missing_inventory) sheet.addRow([row.job_id,row.load_id,row.item,row.qty,row.serial,"not record"]);
+      const comment = flow === "month_end" && row.status === "excluded"
+        ? row.resolution?.reason : row.missing_inventory ? "not record" : undefined;
+      if (comment) sheet.addRow([row.job_id,row.load_id,row.item,row.qty,row.serial,comment]);
     }
     style(sheet);
     [18,26,28,14,30,22].forEach((width,index)=>{sheet.getColumn(index+1).width=width;});
