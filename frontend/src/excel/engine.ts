@@ -54,7 +54,7 @@ export async function dispatch(payload: EnginePayload): Promise<any> {
     return bytes(wb);
   }
   if (options.column_mapping && ["barcode", "month_end"].includes(flow) &&
-      (path.startsWith("/api/validate/") || path.startsWith("/api/export/") || path === "/api/review-report/barcode")) {
+      (path.startsWith("/api/validate/") || path.startsWith("/api/export/") || path === "/api/review-report/"+flow)) {
     options.confirmed_serial_mapping = await columnMapping(file("request")!, JSON.parse(options.column_mapping), true);
   }
   options.request_filename = files.request?.name || "request.xlsx";
@@ -98,10 +98,10 @@ export async function dispatch(payload: EnginePayload): Promise<any> {
       options,
     );
   }
-  if (path === "/api/review-report/barcode") {
-    const result = matchSerials(file("request")!, file("inventory")!, "barcode", options);
+  if (path === "/api/review-report/barcode" || path === "/api/review-report/month_end") {
+    const result = matchSerials(file("request")!, file("inventory")!, flow, options);
     const workbook = new ExcelJS.Workbook();
-    const sheet = workbook.addWorksheet("BC");
+    const sheet = workbook.addWorksheet(flow === "month_end" ? "Month End" : "BC");
     sheet.addRow(["Job Id","Approved No","Item Code","Req Qty","Serial Number Or PALLET","COMMENTS"]);
     for (const row of result.rows) {
       if (row.missing_inventory) sheet.addRow([row.job_id,row.load_id,row.item,row.qty,row.serial,"not record"]);

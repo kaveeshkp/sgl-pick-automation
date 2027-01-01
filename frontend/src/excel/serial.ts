@@ -138,7 +138,7 @@ export function matchSerials(
     }
     if (!text(v["approved no"]) || !text(v["job id"]))
       issues.push("Prepared request needs Approved No and Job Id for export");
-    const missingInventory = serialWorkflow && flow === "barcode" &&
+    const missingInventory = serialWorkflow &&
       options.exclude_missing_inventory === "true" && status === "not_found" &&
       suggestions.length === 0 && !!text(v["item code"]) && (counts.get(serial) || 0) === 1;
     const reason = exclusions[serialRowKey(r)] || (missingInventory ? "not record" : undefined);
