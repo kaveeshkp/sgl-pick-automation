@@ -116,6 +116,16 @@ test("Month End prepares raw location loads, audits exclusions and reconciles QR
   const review = await validate(options);
   assert.equal(review.request_rows,3);assert.equal(review.included_ready,2);assert.equal(review.unresolved,1);
   assert.equal(review.rows[0].load_id,'PANA-261101-1');assert.equal(review.rows[2].load_id,'MORA-261101-2');
+  const qtyMissing = {name:'no-qty.xlsx',bytes:await make(
+    ['Item Code','Serial1','DE LOCATION','ROUTE SEQ'],[['ITEM','00123','PANADURA',1]])};
+  const withoutQty = await dispatch({path:'/api/validate/month_end',files:{request:qtyMissing,inventory},options});
+  assert.equal(withoutQty.included_ready,1);
+  assert.equal(withoutQty.rows[0].qty,'1');
+  const qtyBlank = {name:'blank-qty.xlsx',bytes:await make(
+    ['Item Code','Requested Quantity','Serial1','DE LOCATION','ROUTE SEQ'],[['ITEM',null,'00123','PANADURA',1]])};
+  const withBlankQty = await dispatch({path:'/api/validate/month_end',files:{request:qtyBlank,inventory},options});
+  assert.equal(withBlankQty.included_ready,0);
+  assert.equal(withBlankQty.unresolved,1);
   const noDate = await validate({...options,load_date:''});
   assert.equal(noDate.included_ready,0);
   const numericRequest = {name:'zeros.xlsx',bytes:await make(['Item Code','Item Qty','Serial1','DE LOCATION','ROUTE SEQ'],[['ITEM',1,'123','PANADURA',1],['ITEM',1,'00123','PANADURA',1]])};

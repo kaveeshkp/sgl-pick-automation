@@ -11,7 +11,7 @@ export function serialRequestScope(request: Input, flow: string, options: Data =
   const aliases = {serial1: "serial", ...(flow === "barcode" || monthEnd ? {qty: "req qty", "item qty": "req qty"} : {}), ...(flow==='barcode'?{item:'item code','pick location':'req location','requested location':'req location','load id':'approved no',serials:'serial','route seq':'route sq'}:{}), ...(monthEnd ? {serials: "serial", location: "req location", "de location": "req location", "route seq": "route sq"} : {})};
   const workflowAliases = flow === "barcode"
     ? {"barcode serial":"serial", "barcode serial number":"serial"}
-    : monthEnd ? {"stock serial":"serial", "stock serial number":"serial", "outlet code":"req location"} : {};
+    : monthEnd ? {"stock serial":"serial", "stock serial number":"serial", "outlet code":"req location", quantity:"req qty", "requested quantity":"req qty", "requested qty":"req qty", "approved qty":"req qty", "approved quantity":"req qty", "order qty":"req qty", "unit count":"req qty"} : {};
   const records = table(request, ["serial", "item code"], mapping?.aliases || {
     ...aliases, ...workflowAliases, "serial number":"serial", "serial no":"serial",
   }, mapping?.preview.sheet, false, 200, mapping?.preview.header_row);
@@ -34,6 +34,7 @@ export function serialRequests(request: Input, flow: string, options: Data = {})
       ...(options.barcode_outlet==='none'?{'req location':'NO-OUTLET'}:{}),
     } : {}),
     ...(monthEnd ? {
+      ...(!Object.hasOwn(r.values,"req qty") && text(r.values.serial) ? {"req qty":1} : {}),
       "job id": text(options.month_end_job_id) || r.values["job id"],
       "approved no": text(r.values["approved no"]) ||
         (text(r.values["req location"]) && /^[1-9]\d*$/.test(text(r.values["route sq"])) && options.load_date
